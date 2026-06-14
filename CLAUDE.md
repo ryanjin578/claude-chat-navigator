@@ -4,16 +4,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Chrome Extension (Manifest V3) that adds semantic search to claude.ai using Voyage AI embeddings stored in IndexedDB. Users press Cmd+F / Ctrl+F on a Claude chat and get relevance-ranked results over their conversation history.
+Chrome Extension (Manifest V3) that adds semantic search to claude.ai using Voyage AI embeddings stored in IndexedDB. Users press Cmd+F / Ctrl+F on a Claude chat and get relevance-ranked results over their conversation history. Privacy-focused: analytics are local-only; the only data that leaves the device goes to the Voyage API.
 
-**Status:** Pre-implementation. The canonical design spec lives in [Outline/STRUCTURE.md](Outline/STRUCTURE.md) — every module, function signature, and architectural decision is documented there. No source code exists yet; `package.json`, `tsconfig.json`, and `manifest.json` still need to be created.
+**Status:** Pre-implementation. The canonical design spec lives in [Outline/STRUCTURE.md](Outline/STRUCTURE.md) — every module, function signature, and architectural decision is documented there. Read it before writing code. No source code exists yet; `package.json`, `tsconfig.json`, and `manifest.json` still need to be created.
+
+**STRUCTURE.md is the single source of truth** for the file/function inventory and type contracts. Build toward it; do not invent parallel architecture. If the implementation needs a file, function, or signature it doesn't anticipate, STOP and raise it — don't silently deviate. Never edit STRUCTURE.md directly; surface the precise change (what to add/rename/remove, with signature) for the developer to apply.
+
+## Scope (v1)
+
+In-chat, current-chat semantic search only. Do NOT build v2/v3 features even when they look like helpful progress: no cross-chat search, no Cmd+K, no bulk import, no HyDE, no `voyage-4-large`, no local/in-browser inference, no encrypted key storage. No speculative hooks or partial implementations for later phases. Leaving clean architecture that accommodates the future (per STRUCTURE.md) is fine; building toward it is not.
 
 ## Build Setup (when implemented)
 
 - **Build tool:** esbuild
-- **Language:** TypeScript (strict mode)
+- **Language:** TypeScript (strict mode + `noUncheckedIndexedAccess`)
 - **Package manager:** npm
-- **Expected scripts:** `npm run build` (bundle), `npm run dev` (watch), `npm run lint` (tsc + eslint)
+- **Lint/format:** Biome (single tool — do NOT add ESLint or Prettier)
+- **Expected scripts:** `npm run build` (tsc --noEmit + esbuild bundle), `npm run dev` (watch), `npm run lint` (biome), `npm run eval` (golden-set test)
 - **Output:** `dist/` — `content.js`, `background.js`, `options/`, `onboarding/`, `icons/`
 
 To load the extension in Chrome: open `chrome://extensions`, enable Developer Mode, click "Load unpacked", select the `dist/` folder.
@@ -29,6 +36,79 @@ Three execution contexts communicate via `chrome.runtime.sendMessage`:
 **UI pages** — `src/options/` (settings, analytics dashboard, data controls) and `src/onboarding/` (first-run Voyage API key wizard). Both communicate with the service worker via the message router.
 
 **Shared** (`src/shared/`) — `types.ts` (all interfaces and discriminated unions), `constants.ts` (all thresholds/limits/model names — tune values here, not inline), `errors.ts` (typed error classes), `timing.ts` (debounce/throttle), `logger.ts` (scrubs sensitive data before logging), `hash.ts` (content-change detection).
+
+## Security (hard rules — see [docs/security.md](docs/security.md) for full reasoning)
+
+- **Network: the only outbound destination is the Voyage API** (`VOYAGE_API_URL`). No `fetch`/`XMLHttpRequest`/`sendBeacon` to any other host, ever — no telemetry, error reporting, fonts, CDN. Enforced at runtime by manifest `host_permissions` (Voyage only); the code must match.
+- **API key:** only ever in the Authorization header to Voyage. Never logged, never committed as a string literal, never in the build bundle. Stored in `chrome.storage.local` only — never `chrome.storage.sync` (it replicates to Google's servers).
+- **Key is plaintext in `chrome.storage.local` by design — do NOT add encryption** (client-side key encryption is theater; see security.md).
+- **Raw message text and raw query text:** never logged, never sent anywhere except the necessary Voyage embedding call. Queries reaching analytics are hashed first; raw query text is never persisted.
+- **Analytics are entirely local.** v1 sends nothing off-device except the two Voyage exceptions above. Do NOT add a remote analytics endpoint, telemetry server, or usage beacon.
+- **STOP and ask before editing** any code that reads/writes/transmits the API key or changes what analytics retains. Mark such code with a `// SECURITY:` comment.
+
+## DOM Handling (claude.ai is not in training data)
+
+- **NEVER invent, guess, or assume claude.ai's DOM structure or CSS selectors.** A guessed selector compiles, runs, and silently matches nothing — costing hours. When writing or fixing any code that reads the claude.ai DOM, STOP and ask the developer to paste the current HTML from DevTools on a live chat.
+- All selectors stay confined to `dom-reader.ts`. Everything downstream consumes the clean `Message` objects it produces, never raw DOM.
+- A correct selector is not enough: claude.ai is a streaming, virtualized React SPA. Reading mid-stream or before virtualization settles returns partial/stale data — handle via `isMessageStreaming`/`waitForStreamingToComplete`, not guard clauses.
+- Saved claude.ai HTML may be used ONLY as a frozen fixture for pure parsing functions — never as the source of truth for live selectors.
+
+## Voyage Integration (verified against docs — see [docs/voyage-integration.md](docs/voyage-integration.md) for detail)
+
+- **Model:** `voyage-4-lite` for embeddings and reranking. Final — no swaps.
+- **Dimension is a choice, not a fixed fact.** voyage-4-lite is Matryoshka: it supports 256/512/1024/2048 (1024 default). Pick one, pin it to a named `EMBEDDING_DIM` constant, and ensure storage + similarity math match it. The canary asserts `vector.length === EMBEDDING_DIM`, not a hardcoded 1024.
+- **Voyage embeddings are normalized to length 1** → similarity is a plain dot product; do not re-normalize on the hot path. (A dev/eval-only norm check `|‖v‖−1| < 1e-3` is fine as a regression guard.)
+- **Respect the `input_type` query/document asymmetry on every call** — never use one type for both.
+- **Two-stage retrieval:** similarity → top 20 → rerank → top 10. Don't skip the rerank or rerank the full set.
+- **Batch limits (hard API caps for voyage-4-lite):** ≤1,000 texts AND ≤1M tokens per request, whichever binds first. The batcher must cap on BOTH count and a cumulative-token estimate (reuse `estimateTokenCount`), flushing on whichever hits first. A 400 from an oversized batch is terminal-for-that-batch — split it, don't retry it unchanged.
+- **Retry predicate:** retryable = 429, 5xx, network timeout (back off, capped attempts). Terminal = 400 (malformed/oversized), 401/403 (bad key — a security failure, not transient), other 4xx. Never an unbounded retry loop.
+- **Free-tier rate limits:** 3 RPM AND 10K TPM. TPM binds first for indexing (~25 chunks/min at 400 tokens), so backoff must respect the per-minute token budget, not just request count.
+
+## Error Handling (see [docs/error-conventions.md](docs/error-conventions.md) for detail)
+
+- **Expected absence** (cache miss, no results) → return `T | null`; caller branches normally.
+- **Genuine error that should abort** (Voyage down, malformed response, missing key) → throw, caught at ONE top-level boundary that renders a user-facing error. Search shows the error; no keyword fallback.
+- **Never swallow errors.** No empty catch; never a catch that disguises a real error as expected absence.
+- **Try/catch only at recovery boundaries** (search top level, indexing loop, message router) — not per-function. Between boundaries, throw and propagate.
+- **Fire-and-forget async needs its own `.catch()`** — an un-awaited rejection bypasses every boundary and fails silently.
+- **Never render a raw `error.message`/stack to the user**, and never log a raw error from a network/storage boundary (it may contain the key or message text — scrub it).
+
+## TypeScript
+
+- **Types in `shared/types.ts` are the canonical, developer-owned contract.** Conform to them. Never alter/add/rename/remove a type as a side effect of other work — if one genuinely needs to change, STOP and ask.
+- **No `any`** — use `unknown` + narrowing. Do NOT annotate-the-shape: `const x: T = await res.json()` is a disguised hatch; parse to `unknown`, then validate.
+- **No `!` non-null on boundary values** (DOM/network/storage) — narrow instead. (For `T | undefined` from indexing under `noUncheckedIndexedAccess`, narrow — don't `!`.)
+- **No `@ts-ignore`** — use `@ts-expect-error` + a comment if truly unavoidable.
+- **Validate at trust boundaries, not in the core.** A value that crossed a boundary (network/raw storage/DOM/user input) is an unverified claim even if typed — validate it. A value passed between typed functions in the core is guaranteed — don't re-validate (that's slop). IndexedDB is a trust boundary: stored data can be stale or from an old schema, so check the data's validity (even though you trust Dexie's generic return type).
+
+## Code Style (anti-slop)
+
+Avoid:
+- Over-commenting (comments restating code). Comments explain *why*, never *what*. Any comment present must be accurate. Default to no comment.
+- Premature abstraction / over-engineering (no interfaces/factories/helper layers for single-use; no building for imagined scale).
+- Verbose defensive code (no checks for conditions that can't happen; no validating already-typed core inputs — see boundary rule above).
+- Leftover debug/dead code (no stray `console.log`, commented-out blocks, unreached paths).
+- Vague names: nouns (`data`, `info`, `item`, `result`, `temp`), verbs (`handle`, `process`, `manage`), suffix crutches (`Manager`, `Helper`, `Wrapper`, generic `Service`/`Util`). Name what a thing *is*. Domain terms (`query`, `embedding`, `chunk`, `rerank`) and short loop locals (`i`, `e`) are fine.
+- Catch-all modules (`utils.ts`/`helpers.ts`) and barrel files (`index.ts` re-exporting). Import the specific source file directly.
+
+Before proposing code, run a self-critical pass: is this the simplest thing that solves the actual problem? Lean readable over clever — v1 scale is small (one chat, hundreds of chunks); the dominant cost is network, not local CPU. (But pick O(n) over O(n²) when both are equally clear.)
+
+**Duplication:** Check before creating — if a concern already has a home, use or extend it; never fork a parallel `…V2`. (If extending would break other callers, STOP and ask.) Separately, for *incidental* look-alike code in distinct concerns, use rule-of-three: don't extract a shared helper until the same logic appears a third time. Single-home modules (`shared/hash.ts`, `shared/timing.ts`) are canonical — duplicating their logic even once is a regression.
+
+## Workflow
+
+- **Small, reviewable diffs — one concern at a time.** This is what makes every other rule checkable. (A cross-file change like adding a field to a shared type is still one concern.)
+- **No drive-by fixes.** Modify only what the task requires. If you spot something else wrong, surface it as a candidate task — don't fix it in passing (it widens the diff, may misread intent, and makes commits dishonest). Surface security findings prominently, not as a quiet note.
+- **No new files without justification.** In STRUCTURE.md → fine. Genuinely new module → STOP and ask, naming the concern. (Test fixtures and a test file beside its module ride along.)
+- **Uncertainty:** stop-and-ask when a wrong guess fails silently/expensively (selectors, Voyage contract shapes, the fixed type contract). Mark-and-continue (with a `// ASSUMPTION:` comment + a note in the summary) when it fails loudly/cheaply (internal type guesses).
+- **Signatures in STRUCTURE.md are firm by default.** A wrong one is corrected by stop-and-ask before changing it, not self-service refinement. No parameter without a current caller that needs it.
+- **Verify before "done":** `npm run build` (tsc --noEmit green + esbuild clean) must pass. Build-passing proves it compiles/assembles, not that logic is correct — that lives in the golden set / tests.
+- **Commits:** Conventional Commits style (`feat`, `fix`, `refactor`, `docs`, `test`, `chore`) + optional scope, e.g. `feat(search-panel): add result rendering`. One logical change per commit; accurate type.
+
+## Testing
+
+- v1: light tests on pure-logic functions only (`chunkMessage`, `estimateTokenCount`, `cosineSimilarity`, `dotProduct`, threshold logic). Framework: Vitest. Scaffold the test file and write happy-path cases; surface the edge cases you're leaving for the developer to write (don't omit them silently). No DOM/network/integration tests in v1.
+- Golden set: standalone `npm run eval`, separate from Vitest. Runs query/answer pairs through the real Voyage pipeline (no mocks), outputs MRR + per-query hits/misses. Run deliberately during tuning — costs real API calls.
 
 ## Key Design Constraints
 
