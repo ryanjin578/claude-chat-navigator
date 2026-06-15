@@ -1,0 +1,2 @@
+npx lint-staged
+sh "$(dirname "$0")/check-api-key.sh"
