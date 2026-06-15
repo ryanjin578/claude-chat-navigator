@@ -1,0 +1,36 @@
+{
+	"name": "claude-chat-navigator",
+	"version": "1.0.0",
+	"description": "semantic search for claude.ai",
+	"directories": {
+		"doc": "docs"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"format": "biome check --write .",
+		"build": "",
+		"prepare": "husky"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/ryanjin587/claude-chat-navigator.git"
+	},
+	"keywords": [],
+	"author": "",
+	"license": "MIT",
+	"type": "module",
+	"bugs": {
+		"url": "https://github.com/ryanjin587/claude-chat-navigator/issues"
+	},
+	"homepage": "https://github.com/ryanjin587/claude-chat-navigator#readme",
+	"lint-staged": {
+		"*.{ts,js,json}": "biome check --write"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.0",
+		"esbuild": "^0.28.1",
+		"husky": "^9.1.7",
+		"lint-staged": "^17.0.7",
+		"typescript": "^6.0.3"
+	}
+}
