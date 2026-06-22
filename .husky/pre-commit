@@ -1,2 +1,4 @@
-npx lint-staged
+set -e
 sh "$(dirname "$0")/check-api-key.sh"
+npx lint-staged
+npm run build

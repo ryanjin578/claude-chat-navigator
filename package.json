@@ -8,7 +8,8 @@
 	"scripts": {
 		"typecheck": "tsc --noEmit",
 		"format": "biome check --write .",
-		"build": "",
+		"build": "npm run typecheck && node esbuild.config.mjs",
+		"test": "vitest run",
 		"prepare": "husky"
 	},
 	"repository": {
@@ -31,6 +32,7 @@
 		"esbuild": "^0.28.1",
 		"husky": "^9.1.7",
 		"lint-staged": "^17.0.7",
-		"typescript": "^6.0.3"
+		"typescript": "^6.0.3",
+		"vitest": "^4.1.9"
 	}
 }
