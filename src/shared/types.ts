@@ -56,3 +56,19 @@ export interface ChatMetadata {
 	chatId: string;
 	lastIndexedAt: number;
 }
+
+export interface VoyageEmbeddingResponse {
+	object: "list";
+	data: Array<{ embedding: number[]; index: number }>;
+	model: string;
+	usage: { total_tokens: number };
+}
+
+export interface VoyageRerankResponse {
+	object: "list";
+	results: Array<{ index: number; relevance_score: number; document?: string }>;
+	model: string;
+	usage: { total_tokens: number };
+}
+
+export type RerankResult = { index: number; score: number };

@@ -159,7 +159,7 @@ Wraps all Voyage AI API interactions. Abstracted so switching providers only tou
 - `validateApiKey(key: string): Promise<boolean>` — sends a minimal one-word embedding call to confirm the key is active. Used by both onboarding and options. Single source of truth for key validation.
 
 **Minor functions**
-`buildRequestHeaders(key: string): Record<string, string>` · `buildEmbeddingPayload(texts: string[], inputType: string): object` · `buildRerankPayload(query: string, candidates: string[]): object` · `parseEmbeddingResponse(response: VoyageEmbeddingResponse): Float32Array[]` · `parseRerankResponse(response: VoyageRerankResponse): number[]` · `isUnauthorized(status: number): boolean` · `isRateLimited(status: number): boolean` · `isServerError(status: number): boolean` · `shouldRetry(error: Error): boolean` · `calculateBackoffMs(attempt: number): number`
+`buildRequestHeaders(key: string): Record<string, string>` · `buildEmbeddingPayload(texts: string[], inputType: string): object` · `buildRerankPayload(query: string, candidates: string[]): object` · `parseEmbeddingResponse(response: VoyageEmbeddingResponse): Float32Array[]` · `parseRerankResponse(response: VoyageRerankResponse): RerankResult[]` · `isUnauthorized(status: number): boolean` · `isRateLimited(status: number): boolean` · `isServerError(status: number): boolean` · `shouldRetry(error: Error): boolean` · `calculateBackoffMs(attempt: number): number`
 
 ---
 
@@ -376,7 +376,7 @@ Named exports (no functions):
 TypeScript interfaces shared across all modules.
 
 Named exports (no functions):
-`Message` · `MessageChunk` · `EmbeddingRecord` · `SearchResult` · `SearchQuery` · `Settings` · `AnalyticsEvent` — discriminated union over recorded event kinds (`search`, `click`, `dwell`, `refinement`, `resultQuality`); each variant carries only its own fields, no shared optionals · `ChatMetadata` · `VoyageEmbeddingResponse` · `VoyageRerankResponse` · `ExtensionMessage` — discriminated union of all message types routed through message-router · `SearchRequest` — payload sent from content script to background to trigger a search · `SearchResponse` — payload returned from background to content script with ranked results · `IndexingProgress` — progress update pushed from background to content script during indexing
+`Message` · `MessageChunk` · `EmbeddingRecord` · `SearchResult` · `SearchQuery` · `Settings` · `AnalyticsEvent` — discriminated union over recorded event kinds (`search`, `click`, `dwell`, `refinement`, `resultQuality`); each variant carries only its own fields, no shared optionals · `ChatMetadata` · `VoyageEmbeddingResponse` · `VoyageRerankResponse` · `RerankResult` — parsed rerank output (`{ index, score }`); `index` is the position in the top-20 candidate array sent, `score` is the wire's `relevance_score`; results arrive pre-sorted descending so array order is rank order · `ExtensionMessage` — discriminated union of all message types routed through message-router · `SearchRequest` — payload sent from content script to background to trigger a search · `SearchResponse` — payload returned from background to content script with ranked results · `IndexingProgress` — progress update pushed from background to content script during indexing
 
 ---
 
