@@ -52,6 +52,14 @@ export interface Settings {
 	enabled: boolean;
 }
 
+export type AnalyticsEvent = { queryHash: string; timestamp: number } & (
+	| { type: "search"; resultCount: number }
+	| { type: "click"; position: number }
+	| { type: "dwell"; position: number; ms: number }
+	| { type: "refinement"; refinementScore: number }
+	| { type: "resultQuality"; topScore: number; scoreSpread: number }
+);
+
 export interface ChatMetadata {
 	chatId: string;
 	lastIndexedAt: number;
