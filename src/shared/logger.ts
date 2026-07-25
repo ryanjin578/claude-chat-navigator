@@ -74,8 +74,9 @@ export function shouldLog(level: string): boolean {
 	return isLogLevel(level) ? LEVEL_RANK[level] >= verbosityRank : true;
 }
 
+// SECURITY: redacts here rather than in log() so direct callers cannot bypass it.
 export function formatLogEntry(level: string, message: string): string {
-	return `[${level.toUpperCase()}] ${message}`;
+	return `[${level.toUpperCase()}] ${redactString(message)}`;
 }
 
 export function setVerbosity(level: string): void {
@@ -91,7 +92,7 @@ export function log(level: string, message: string, context: object): void {
 	if (!shouldLog(level)) {
 		return;
 	}
-	const entry = formatLogEntry(level, redactString(message));
+	const entry = formatLogEntry(level, message);
 	const scrubbed = scrubSensitiveData(context);
 	switch (level) {
 		case "error":
