@@ -80,3 +80,34 @@ export interface VoyageRerankResponse {
 }
 
 export type RerankResult = { index: number; score: number };
+
+export interface SearchRequest {
+	query: string;
+	chatId: string;
+}
+
+export type SearchResponse =
+	| { ok: true; results: SearchResult[] }
+	| {
+			ok: false;
+			error:
+				| { kind: "apiKey" }
+				| { kind: "rateLimit"; retryAfterMs: number }
+				| { kind: "network" }
+				| { kind: "unknown" };
+	  };
+
+export interface IndexingProgress {
+	chatId: string;
+	processed: number;
+	total: number;
+}
+
+export type ExtensionMessage =
+	| { type: "search"; payload: SearchRequest }
+	| { type: "index"; payload: { chatId: string; messages: Message[] } }
+	| { type: "status"; payload: { chatId: string } }
+	| { type: "getSettings" }
+	| { type: "updateSetting"; payload: { key: keyof Settings; value: unknown } }
+	| { type: "getAnalytics" }
+	| { type: "validateKey"; payload: { key: string } };
