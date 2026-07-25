@@ -55,7 +55,7 @@ Three execution contexts communicate via `chrome.runtime.sendMessage`:
 
 ## Voyage Integration (verified against docs — see [docs/voyage-integration.md](docs/voyage-integration.md) for detail)
 
-- **Model:** `voyage-4-lite` for embeddings and reranking. Final — no swaps.
+- **Two model lines:** `voyage-4-lite` for embeddings, `rerank-2.5-lite` for reranking. Voyage rerankers are a separate model family — `voyage-4-lite` is not a valid reranker and must never be passed as the rerank `model`. Keep them as two constants (`VOYAGE_MODEL`, `VOYAGE_RERANK_MODEL`); never reuse one for both. Final — no swaps.
 - **Dimension is a choice, not a fixed fact.** voyage-4-lite is Matryoshka: it supports 256/512/1024/2048 (1024 default). Pick one, pin it to a named `EMBEDDING_DIM` constant, and ensure storage + similarity math match it. The canary asserts `vector.length === EMBEDDING_DIM`, not a hardcoded 1024.
 - **Voyage embeddings are normalized to length 1** → similarity is a plain dot product; do not re-normalize on the hot path. (A dev/eval-only norm check `|‖v‖−1| < 1e-3` is fine as a regression guard.)
 - **Respect the `input_type` query/document asymmetry on every call** — never use one type for both.
