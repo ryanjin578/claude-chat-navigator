@@ -368,7 +368,7 @@ Code used across content script, background script, and options page. No module 
 All magic numbers and strings. The single place to tune thresholds, limits, and model names.
 
 Named exports (no functions):
-`SIMILARITY_THRESHOLD` · `RERANK_TOP_K` · `SEARCH_TOP_K` · `MAX_BATCH_SIZE` · `MAX_TOKENS_PER_CHUNK` · `CHUNK_OVERLAP_RATIO` · `SHORT_MESSAGE_THRESHOLD` · `VOYAGE_MODEL` · `VOYAGE_API_URL` · `QUERY_CACHE_TTL_MS` · `QUERY_CACHE_MAX_SIZE` · `DB_VERSION` · `ANALYTICS_MAX_EVENTS` · `INDEXING_BATCH_SIZE` — number of messages to process per indexing tick before yielding
+`SIMILARITY_THRESHOLD` · `RERANK_TOP_K` · `SEARCH_TOP_K` · `MAX_BATCH_SIZE` · `MAX_TOKENS_PER_CHUNK` · `CHUNK_OVERLAP_RATIO` · `SHORT_MESSAGE_THRESHOLD` · `VOYAGE_MODEL` · `VOYAGE_RERANK_MODEL` — Voyage rerankers are a separate model family (`rerank-2.5-lite`); `VOYAGE_MODEL` is not a valid reranker and must never be reused for rerank calls · `EMBEDDING_DIM` — Matryoshka output dimension (256/512/1024/2048), pinned to 1024; storage schema and similarity math must both reference this constant, never a hardcoded literal · `VOYAGE_API_URL` · `QUERY_CACHE_TTL_MS` · `QUERY_CACHE_MAX_SIZE` · `DB_VERSION` · `ANALYTICS_MAX_EVENTS` · `INDEXING_BATCH_SIZE` — number of messages to process per indexing tick before yielding
 
 ---
 
@@ -376,7 +376,7 @@ Named exports (no functions):
 TypeScript interfaces shared across all modules.
 
 Named exports (no functions):
-`Message` · `MessageChunk` · `EmbeddingRecord` · `SearchResult` · `SearchQuery` · `Settings` · `AnalyticsEvent` — discriminated union over recorded event kinds (`search`, `click`, `dwell`, `refinement`, `resultQuality`); each variant carries only its own fields, no shared optionals · `ChatMetadata` · `VoyageEmbeddingResponse` · `VoyageRerankResponse` · `RerankResult` — parsed rerank output (`{ index, score }`); `index` is the position in the top-20 candidate array sent, `score` is the wire's `relevance_score`; results arrive pre-sorted descending so array order is rank order · `ExtensionMessage` — discriminated union of all message types routed through message-router · `SearchRequest` — payload sent from content script to background to trigger a search · `SearchResponse` — payload returned from background to content script with ranked results · `IndexingProgress` — progress update pushed from background to content script during indexing
+`Message` · `MessageChunk` · `EmbeddingRecord` · `SearchResult` · `Settings` · `AnalyticsEvent` — discriminated union over recorded event kinds (`search`, `click`, `dwell`, `refinement`, `resultQuality`); each variant carries only its own fields, no shared optionals · `ChatMetadata` · `VoyageEmbeddingResponse` · `VoyageRerankResponse` · `RerankResult` — parsed rerank output (`{ index, score }`); `index` is the position in the top-20 candidate array sent, `score` is the wire's `relevance_score`; results arrive pre-sorted descending so array order is rank order · `ExtensionMessage` — discriminated union of all message types routed through message-router · `SearchRequest` — payload sent from content script to background to trigger a search · `SearchResponse` — payload returned from background to content script with ranked results · `IndexingProgress` — progress update pushed from background to content script during indexing
 
 ---
 
@@ -384,8 +384,10 @@ Named exports (no functions):
 Generic timing utilities used across content and background scripts.
 
 **Key functions**
-- `debounce<T extends (...args: unknown[]) => void>(fn: T, ms: number): T` — returns a debounced version of fn that delays execution until ms have elapsed since the last call
-- `throttle<T extends (...args: unknown[]) => void>(fn: T, ms: number): T` — returns a throttled version of fn that executes at most once per ms window
+- `debounce<T extends (...args: never[]) => void>(fn: T, ms: number): T` — returns a debounced version of fn that delays execution until ms have elapsed since the last call
+- `throttle<T extends (...args: never[]) => void>(fn: T, ms: number): T` — returns a throttled version of fn that executes at most once per ms window
+
+The constraint is `never[]`, not `unknown[]`: parameters are checked contravariantly, so an `unknown` parameter demands the callback accept anything, and a realistic caller like `(text: string) => void` is rejected with TS2345. `never` is assignable to every parameter type, which is what makes the generic passthrough work. `any[]` would also compile but is banned.
 
 ---
 
@@ -401,7 +403,9 @@ Centralised logging with automatic content scrubbing to prevent data leakage in 
 `shouldLog(level: string): boolean` · `formatLogEntry(level: string, message: string): string`
 
 **Module-level constants**
-`redactPatterns` · array of regex patterns identifying sensitive substrings (API keys, identifiers) to scrub from log output
+`redactPatterns` · array of regex patterns identifying sensitive substrings (API keys, identifiers) to scrub from log output · `SAFE_CONTEXT_KEYS` · allowlist of context keys whose values may be logged (counts, durations, status codes, error names)
+
+Scrubbing is **default-deny**: a context value survives only if its key is in `SAFE_CONTEXT_KEYS`, and everything else is replaced wholesale. Patterns alone cannot enforce "raw message text is never logged" — prose has no matchable shape — so the allowlist is what carries that guarantee, and `redactPatterns` is the second layer that catches key-shaped strings inside values that did survive. Adding a key to the allowlist is a deliberate security decision; identifiers such as `chatId` are deliberately absent.
 
 ---
 
