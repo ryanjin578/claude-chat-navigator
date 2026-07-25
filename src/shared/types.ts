@@ -103,6 +103,11 @@ export type ExtensionMessage =
 	| { type: "index"; payload: { chatId: string; messages: Message[] } }
 	| { type: "status"; payload: { chatId: string } }
 	| { type: "getSettings" }
-	| { type: "updateSetting"; payload: { key: keyof Settings; value: unknown } }
+	| {
+			type: "updateSetting";
+			payload: {
+				[K in keyof Settings]: { key: K; value: Settings[K] };
+			}[keyof Settings];
+	  }
 	| { type: "getAnalytics" }
 	| { type: "validateKey"; payload: { key: string } };
