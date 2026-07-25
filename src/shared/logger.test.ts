@@ -46,3 +46,16 @@ test("shouldLog respects the configured verbosity", () => {
 	expect(shouldLog("debug")).toBe(false);
 	expect(shouldLog("error")).toBe(true);
 });
+
+test("shouldLog never silently drops an unrecognised level", () => {
+	setVerbosity("error");
+
+	expect(shouldLog("trace")).toBe(true);
+});
+
+test("setVerbosity ignores an unrecognised level", () => {
+	setVerbosity("warn");
+	setVerbosity("nonsense");
+
+	expect(shouldLog("debug")).toBe(false);
+});

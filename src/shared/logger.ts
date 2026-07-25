@@ -23,14 +23,20 @@ const SAFE_CONTEXT_KEYS: ReadonlySet<string> = new Set([
 	"statusCode",
 ]);
 
-const LEVEL_RANK: Readonly<Record<string, number>> = {
+type LogLevel = "debug" | "info" | "warn" | "error";
+
+const LEVEL_RANK: Readonly<Record<LogLevel, number>> = {
 	debug: 0,
 	info: 1,
 	warn: 2,
 	error: 3,
 };
 
-let verbosity = "info";
+let verbosityRank = LEVEL_RANK.info;
+
+function isLogLevel(level: string): level is LogLevel {
+	return Object.hasOwn(LEVEL_RANK, level);
+}
 
 function redactString(value: string): string {
 	let scrubbed = value;
@@ -63,13 +69,9 @@ export function scrubSensitiveData(obj: object): object {
 	return scrubbed;
 }
 
+// An unrecognised level is logged rather than silently dropped.
 export function shouldLog(level: string): boolean {
-	const rank = LEVEL_RANK[level];
-	const threshold = LEVEL_RANK[verbosity];
-	if (rank === undefined || threshold === undefined) {
-		return true;
-	}
-	return rank >= threshold;
+	return isLogLevel(level) ? LEVEL_RANK[level] >= verbosityRank : true;
 }
 
 export function formatLogEntry(level: string, message: string): string {
@@ -77,11 +79,14 @@ export function formatLogEntry(level: string, message: string): string {
 }
 
 export function setVerbosity(level: string): void {
-	if (LEVEL_RANK[level] !== undefined) {
-		verbosity = level;
+	if (isLogLevel(level)) {
+		verbosityRank = LEVEL_RANK[level];
 	}
 }
 
+// SECURITY: the allowlist guards `context` only — `message` is not covered by it. redactString
+// catches key-shaped strings but cannot match prose, so `message` must be a static developer
+// string. Never interpolate message text, query text, or identifiers into it.
 export function log(level: string, message: string, context: object): void {
 	if (!shouldLog(level)) {
 		return;
