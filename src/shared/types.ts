@@ -43,11 +43,6 @@ export interface SearchResult {
 	position: number;
 }
 
-export interface SearchQuery {
-	text: string;
-	chatId: string;
-}
-
 export interface Settings {
 	enabled: boolean;
 }
