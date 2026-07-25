@@ -78,6 +78,10 @@ Three execution contexts communicate via `chrome.runtime.sendMessage`:
 - **Types in `shared/types.ts` are the canonical, developer-owned contract.** Conform to them. Never alter/add/rename/remove a type as a side effect of other work — if one genuinely needs to change, STOP and ask.
 - **No `any`** — use `unknown` + narrowing. Do NOT annotate-the-shape: `const x: T = await res.json()` is a disguised hatch; parse to `unknown`, then validate.
 - **No `!` non-null on boundary values** (DOM/network/storage) — narrow instead. (For `T | undefined` from indexing under `noUncheckedIndexedAccess`, narrow — don't `!`.)
+  - **`noUncheckedIndexedAccess` — bounds handling.** The flag types every `arr[i]` as `T | undefined` (TS can't prove in-bounds). This is a BOUNDS check (does index N exist?), not a SHAPE guard — boundary validation never proved it, so narrowing it is not the banned core-guard duplication.
+    1. Prefer not indexing: `for...of` and `.map` give a real `T` and don't trip the flag. (NOT array destructuring — `const [x] = arr` unsoundly types `x` as `T` even when empty; it bypasses the flag rather than handling it.)
+    2. Need an index: `const x = items[0]; if (x === undefined) return;` then use `x`.
+    3. `getAt` helper (throws on miss) only if #2 repeats 3x. No `!` (banned).
 - **No `@ts-ignore`** — use `@ts-expect-error` + a comment if truly unavoidable.
 - **Validate at trust boundaries, not in the core.** A value that crossed a boundary (network/raw storage/DOM/user input) is an unverified claim even if typed — validate it. A value passed between typed functions in the core is guaranteed — don't re-validate (that's slop). IndexedDB is a trust boundary: stored data can be stale or from an old schema, so check the data's validity (even though you trust Dexie's generic return type).
 
@@ -86,7 +90,7 @@ Three execution contexts communicate via `chrome.runtime.sendMessage`:
 Avoid:
 - Over-commenting (comments restating code). Comments explain *why*, never *what*. Any comment present must be accurate. Default to no comment.
 - Premature abstraction / over-engineering (no interfaces/factories/helper layers for single-use; no building for imagined scale).
-- Verbose defensive code (no checks for conditions that can't happen; no validating already-typed core inputs — see boundary rule above).
+- Verbose defensive code (no checks for conditions that can't happen; no validating already-typed core inputs — see boundary rule above). Exception: index-bounds narrowing under `noUncheckedIndexedAccess` is not slop — see the TypeScript rule.
 - Leftover debug/dead code (no stray `console.log`, commented-out blocks, unreached paths).
 - Vague names: nouns (`data`, `info`, `item`, `result`, `temp`), verbs (`handle`, `process`, `manage`), suffix crutches (`Manager`, `Helper`, `Wrapper`, generic `Service`/`Util`). Name what a thing *is*. Domain terms (`query`, `embedding`, `chunk`, `rerank`) and short loop locals (`i`, `e`) are fine.
 - Catch-all modules (`utils.ts`/`helpers.ts`) and barrel files (`index.ts` re-exporting). Import the specific source file directly.
