@@ -6,7 +6,9 @@ Detail behind the Voyage rules in CLAUDE.md. Read this when working on `voyage-c
 
 These fail **silently** if wrong (no exception, just degraded output), so they're stated with their reasoning:
 
-1. **Model: `voyage-4-lite`** for both embeddings and reranking. Final — no model swaps, no OpenAI.
+1. **Two model lines: `voyage-4-lite` for embeddings, `rerank-2.5-lite` for reranking.** Voyage's rerankers are a separate model family — `voyage-4-lite` is *not* a valid reranker, and passing it as the rerank `model` fails the call. Keep them as two distinct constants (`VOYAGE_MODEL`, `VOYAGE_RERANK_MODEL`); never reuse one for both. Final — no model swaps, no OpenAI.
+
+   The lite embedder is deliberate, not cost-cutting: the cross-encoder reranker recovers precision at the final stage, so a heavier embedder pays twice for it. But the reranker only ever sees the top-20 the cosine stage surfaced — **it cannot recover recall.** If golden-set eval shows relevant chunks missing the top 20, upgrade the *embedder* (→ `voyage-4`), not the reranker.
 
 2. **Dimension is a choice, not a fixed fact.** voyage-4-lite is a Matryoshka model supporting `output_dimension` ∈ {256, 512, 1024, 2048}, default 1024. So 1024 is a *default you can change*, not an invariant. Decide the value deliberately (1024 is a fine default; 512 roughly halves IndexedDB storage at a small retrieval-quality cost — a real lever for a local-storage tool), pin it to a named `EMBEDDING_DIM` constant in `constants.ts`, and make storage schema + similarity math both reference that constant. The failure mode "vectors stored at the wrong length" happens only if the chosen dimension and the storage's expected length drift apart — so the canary asserts `vector.length === EMBEDDING_DIM`, never a hardcoded 1024.
 
