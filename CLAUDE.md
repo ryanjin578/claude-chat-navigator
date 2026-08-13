@@ -109,6 +109,26 @@ Before proposing code, run a self-critical pass: is this the simplest thing that
 - **Verify before "done":** `npm run build` (tsc --noEmit green + esbuild clean) must pass. Build-passing proves it compiles/assembles, not that logic is correct — that lives in the golden set / tests.
 - **Commits:** Conventional Commits style (`feat`, `fix`, `refactor`, `docs`, `test`, `chore`) + optional scope, e.g. `feat(search-panel): add result rendering`. One logical change per commit; accurate type.
 
+## Authorship Split (HAND / GEN)
+
+The developer writes TypeScript only — no HTML or CSS. Mirrors the dry-run discipline: HAND = developer-written; GEN = AI-generated and only skimmed. GEN and HAND meet exclusively through typed function signatures: GEN render code receives data and emits events, never makes API/storage calls directly; HAND logic never reaches into GEN-built DOM. `textContent` only in GEN render code — no `innerHTML`.
+
+**GEN files (AI-owned outright):**
+`src/options/options.html` · `src/options/options.module.css` · `src/onboarding/onboarding.html` · `src/onboarding/onboarding.module.css` · `src/content/search-panel.module.css` · `src/content/panel.module.css` · `src/css-modules.d.ts` (CSS-module import plumbing)
+
+**GEN functions inside mixed files** (markup-coupled construction and rendering; each file's remaining functions are HAND):
+- `search-panel.ts` — `createPanel`, `destroyPanel`, `showPanel`, `hidePanel`, `buildResultCard`, `renderResults`, `renderEmptyState`, `renderErrorState`, `renderLoadingState`, `renderIndexingProgress`, `updateSearchInput`, `focusSearchInput`, `highlightSelectedResult`, `formatTimestamp`, `truncateText`
+- `options.ts` — `loadCurrentSettings`, `renderAnalyticsDashboard`, `showStorageUsage`, `handleFormSubmit`, `showConfirmationDialog`, `showSuccessToast`, `showErrorToast`, `formatBytes`, `bindEventListeners`
+- `onboarding.ts` — `goToStep`, `updateProgressIndicator`, `showStepError`, `bindStepEventListeners`, `openVoyageSignup`, `copyToClipboard`
+
+**HAND (everything else):** all of `shared/` and `background/`, `content/index.ts`, `keystroke-interceptor.ts`, `chat-observer.ts`, `result-jumper.ts`, all tests, and the paid-API and destructive paths inside mixed files — `handleResultClick`, `handleKeyboardNavigation`, `saveApiKey`, `clearIndex`, `resetEverything`, `validateAndSaveKey`, `markOnboardingComplete`.
+
+**`dom-reader.ts` is GEN from pasted HTML:** AI writes it, but only against live claude.ai HTML the developer pastes from DevTools. The DOM rule above is unchanged — never from guessed selectors.
+
+**Workflow relaxation for GEN code** (developer-authorized, 2026-08-12): inside GEN files and GEN functions, whole-file diffs and non-exported helpers need no stop-and-ask, and the no-new-files rule does not apply to the GEN file list above. Everything else holds everywhere, GEN included: the Security rules, the network rule, the DOM-selector rule, `shared/types.ts` contracts, and exported signatures in STRUCTURE.md.
+
+**Content-script CSS route (decided):** components import their CSS modules (`import styles from "./search-panel.module.css"`); esbuild bundles all content-side CSS into `dist/content.css` beside `content.js`. When the first such import lands, add `"css": ["content.css"]` to the manifest's content_scripts entry — not before, since a listed-but-missing CSS file stops the extension from loading. The options/onboarding shells link their emitted `options.css` / `onboarding.css`.
+
 ## Testing
 
 - v1: light tests on pure-logic functions only (`chunkMessage`, `estimateTokenCount`, `cosineSimilarity`, `dotProduct`, threshold logic). Framework: Vitest. Scaffold the test file and write happy-path cases; surface the edge cases you're leaving for the developer to write (don't omit them silently). No DOM/network/integration tests in v1.
