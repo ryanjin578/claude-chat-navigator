@@ -34,7 +34,9 @@ Captures Cmd+F / Ctrl+F before the browser handles it and toggles the search pan
 - `toggleSearchPanel(): void` — opens or closes the search panel based on current state
 
 **Minor functions**
-`isInTextInput(element: HTMLElement): boolean` · `isModifierPressed(event: KeyboardEvent): boolean` · `getPlatformKey(): string` · `handleEscapeKey(event: KeyboardEvent): void` · `handleEnterKey(event: KeyboardEvent): void`
+`isInTextInput(target: EventTarget | null): boolean` · `isModifierPressed(event: KeyboardEvent): boolean` · `getPlatformKey(): "meta" | "ctrl"` · `handleEscapeKey(event: KeyboardEvent): void`
+
+> Enter is owned by the panel (`handleKeyboardNavigation` in search-panel.ts), not intercepted here. `handleEscapeKey` covers the document level only; Escape within the panel is also `handleKeyboardNavigation`'s.
 
 ---
 
@@ -87,12 +89,14 @@ Creates and manages the search panel DOM element including the input, results, a
 - `handleKeyboardNavigation(event: KeyboardEvent): void` — arrow keys, Enter, and Escape within the panel
 
 **Minor functions**
-`destroyPanel(): void` · `showPanel(): void` · `hidePanel(): void` · `updateSearchInput(value: string): void` · `focusSearchInput(): void` · `highlightSelectedResult(index: number): void` · `buildResultCard(result: SearchResult): HTMLElement` · `formatTimestamp(ts: number): string` · `truncateText(text: string, max: number): string` · `escapeHtml(text: string): string`
+`destroyPanel(): void` · `showPanel(): void` · `hidePanel(): void` · `updateSearchInput(value: string): void` · `focusSearchInput(): void` · `highlightSelectedResult(index: number): void` · `buildResultCard(result: SearchResult): HTMLElement` · `formatTimestamp(ts: number): string` · `truncateText(text: string, max: number): string`
+
+> All render code sets text via `textContent` — no `innerHTML` anywhere, which is why there is no escaping helper.
 
 ---
 
 ### `search-panel.module.css`
-Scoped CSS Module styles for the search panel. Uses CSS custom properties for light/dark mode.
+Scoped CSS Module styles for the search panel component — layout and appearance only. Theme values come from the custom properties defined in `panel.module.css`.
 No functions.
 
 ---
@@ -112,7 +116,7 @@ Handles scrolling to and highlighting a specific message after the user clicks a
 ---
 
 ### `panel.module.css`
-Scoped base styles and CSS custom properties for dark/light mode theming.
+Design tokens only: CSS custom properties for dark/light theming, consumed by the other content-side CSS modules. No component rules.
 No functions.
 
 ---
@@ -127,7 +131,7 @@ Service worker entry point. Initialises all modules and handles Chrome extension
 
 **Key functions**
 - `workerStartup(): Promise<void>` — initialises database, settings, and message router when the worker activates
-- `registerLifecycleHandlers(): void` — handles onInstalled, onStartup, and onSuspend Chrome events. onInstalled handler opens onboarding.html in a new tab on first install.
+- `registerLifecycleHandlers(): void` — handles onInstalled, onStartup, and onSuspend Chrome events. onInstalled handler opens onboarding/onboarding.html in a new tab on first install.
 
 **Minor functions**
 `handleSuspend(): void` · `handleResume(): void` · `logWorkerStartTime(): void` · `emitIndexingProgress(tabId: number, progress: IndexingProgress): void` — pushes indexing progress to the content script via chrome.tabs.sendMessage so the panel can show partial results
@@ -169,7 +173,7 @@ Manages the queue of messages waiting to be embedded. Implements visited-eager i
 **Key functions**
 - `enqueueMessages(messages: Message[], chatId: string): void` — adds new messages to the indexing queue
 - `processQueue(): Promise<void>` — drains the queue in API-efficient batches while respecting rate limits. Does not use setInterval — MV3 service workers are killed after ~30s idle. Queue is drained synchronously on activation.
-- `batchMessages(messages: Message[]): Message[][]` — groups queued messages into batches of up to 128
+- `batchMessages(messages: Message[]): Message[][]` — groups queued messages into batches capped by both `MAX_BATCH_SIZE` and a cumulative `estimateTokenCount` budget, flushing on whichever binds first
 - `isMessageAlreadyIndexed(messageId: string, contentHash: string): Promise<boolean>` — checks the database before re-embedding
 
 **Minor functions**
@@ -292,7 +296,7 @@ Single access point for all user settings in chrome.storage.local. Other modules
 - `getApiKey(): Promise<string | null>` — reads the Voyage API key from chrome.storage.local
 - `setApiKey(key: string): Promise<void>` — validates and writes the API key
 - `getSettings(): Promise<Settings>` — reads all user settings as a typed Settings object
-- `updateSetting(key: keyof Settings, value: unknown): Promise<void>` — updates a single setting by key
+- `updateSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>` — updates a single setting; key and value are correlated, matching the `updateSetting` message variant in types.ts
 - `clearAllSettings(): Promise<void>` — resets all settings to factory defaults
 
 **Minor functions**
@@ -425,6 +429,11 @@ Named exports (no functions):
 
 ---
 
+### `css-modules.d.ts` — lives at `src/`, not `src/shared/`
+Ambient wildcard declaration so TypeScript accepts `*.module.css` imports; esbuild does the actual bundling. No functions.
+
+---
+
 ## Config & Root — `/`
 
 | File | Purpose |
@@ -446,4 +455,4 @@ Named exports (no functions):
 | `background.js` | Bundled service worker. All of src/background/ plus shared. |
 | `options/` | Compiled options page (HTML + JS + CSS). |
 | `onboarding/` | Compiled onboarding wizard (HTML + JS + CSS). |
-| `icons/` | Extension icons at 16, 32, 48, and 128px PNG. |
+| `icons/` | Extension icons at 16, 32, 48, and 128px PNG. Not yet produced — needs a manifest `icons` entry and a build copy step when added. |
