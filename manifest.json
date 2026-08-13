@@ -3,6 +3,8 @@
 	"name": "Claude Chat Navigator",
 	"version": "1.0.0",
 	"description": "Semantic search for claude.ai",
+	"permissions": ["storage"],
+	"host_permissions": ["https://api.voyageai.com/*"],
 	"background": {
 		"service_worker": "background.js"
 	},
@@ -11,5 +13,6 @@
 			"matches": ["https://claude.ai/*"],
 			"js": ["content.js"]
 		}
-	]
+	],
+	"options_page": "options/options.html"
 }
