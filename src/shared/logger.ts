@@ -1,9 +1,13 @@
+// Console logging for the whole extension. Everything passed in is treated as untrusted: context
+// values are filtered against an allowlist, strings against key-shaped patterns. Nothing reaches a
+// console without crossing one of the two, so API keys and raw message text cannot leak into a log.
+
 const REDACTED = "[redacted]";
 
 // SECURITY: shapes that must never reach a log sink even inside an allowlisted value.
 const redactPatterns: readonly RegExp[] = [
-	/\bpa-[A-Za-z0-9_-]{20,}/g,
-	/\bBearer\s+[A-Za-z0-9._-]+/gi,
+	/\bpa-[A-Za-z0-9_-]{20,}/g, // check for Voyage API key
+	/\bBearer\s+[A-Za-z0-9._-]+/gi, // check for authorization header value
 ];
 
 // SECURITY: default-deny. A context value survives only if its key is listed here, so raw
