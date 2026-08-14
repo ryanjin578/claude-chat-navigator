@@ -1,3 +1,4 @@
+// Delays fn until `ms` have passed with no new calls; each call restarts the wait.
 export function debounce<T extends (...args: never[]) => void>(
 	fn: T,
 	ms: number,
@@ -11,6 +12,7 @@ export function debounce<T extends (...args: never[]) => void>(
 	}) as T;
 }
 
+// Runs fn at most once per `ms`; calls made during the cooldown are dropped, not queued.
 export function throttle<T extends (...args: never[]) => void>(
 	fn: T,
 	ms: number,
