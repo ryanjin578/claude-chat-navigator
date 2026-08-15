@@ -18,7 +18,7 @@ Entry point. Bootstraps the extension on page load and handles SPA navigation be
 - `handleUrlChange(url: string): void` — re-initialises per-chat state when the user navigates between chats
 - `registerMessageHandlers(): void` — sets up routing for messages to and from the background script
 - `handleVisibilityChange(): void` — pauses observers when the tab is hidden to save resources
-- `indexCurrentChat(): Promise<void>` — orchestrates the full visited-eager indexing flow when a chat opens. Calls `extractCurrentChatMessages`, cleans text, chunks, and calls `enqueueMessages`. This is the missing connection between DOM extraction and the embedding queue.
+- `indexCurrentChat(): Promise<void>` — orchestrates the full visited-eager indexing flow when a chat opens. Calls `extractCurrentChatMessages` and `enqueueMessages`. This is the missing connection between DOM extraction and the embedding queue.
 
 **Minor functions**
 `handleBeforeUnload(): void` · `detectClaudeAiVersion(): string` · `isExtensionEnabled(): Promise<boolean>`
@@ -173,7 +173,7 @@ Manages the queue of messages waiting to be embedded. Implements visited-eager i
 **Key functions**
 - `enqueueMessages(messages: Message[], chatId: string): void` — adds new messages to the indexing queue
 - `processQueue(): Promise<void>` — drains the queue in API-efficient batches while respecting rate limits. Does not use setInterval — MV3 service workers are killed after ~30s idle. Queue is drained synchronously on activation.
-- `batchMessages(messages: Message[]): Message[][]` — groups queued messages into batches capped by both `MAX_BATCH_SIZE` and a cumulative `estimateTokenCount` budget, flushing on whichever binds first
+- `batchMessages(chunks: MessageChunk[]): MessageChunk[][]` — groups queued chunks into batches capped by both `MAX_BATCH_SIZE` and a cumulative `estimateTokenCount` budget, flushing on whichever binds first
 - `isMessageAlreadyIndexed(messageId: string, contentHash: string): Promise<boolean>` — checks the database before re-embedding
 
 **Minor functions**
@@ -185,7 +185,7 @@ Manages the queue of messages waiting to be embedded. Implements visited-eager i
 Handles message chunking. Splits long messages into overlapping chunks and bundles short ones for richer embeddings.
 
 **Key functions**
-- `chunkMessage(message: Message): MessageChunk[]` — produces one or more chunks from a message based on token length
+- `chunkMessage(message: Message, predecessor: Message | null): MessageChunk[]` — produces one or more chunks from a message based on token length
 - `estimateTokenCount(text: string): number` — approximates token count before sending to the API
 - `splitAtSemanticBoundaries(text: string, maxTokens: number): string[]` — splits long text at paragraph or sentence breaks, never inside code blocks
 - `bundleShortMessage(message: Message, predecessor: Message): MessageChunk` — concatenates a short user message with its predecessor for context
@@ -205,7 +205,7 @@ Pre-processes message text before embedding. Strips noise without removing meani
 - `normalizeWhitespace(text: string): string` — collapses multiple spaces, trims, and normalises newlines
 
 **Minor functions**
-`isFillerPhrase(text: string): boolean` · `preserveCodeBlocks(text: string): string` · `restoreCodeBlocks(text: string): string`
+`isFillerPhrase(text: string): boolean` · `preserveCodeBlocks(text: string): { masked: string; blocks: string[] }` · `restoreCodeBlocks(masked: string, blocks: string[]): string`
 
 **Module-level constants**
 `fillerPhrasePatterns` · array of regex patterns matching common AI filler phrases stripped by `stripFillerPhrases`
