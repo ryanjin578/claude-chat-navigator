@@ -1,26 +1,58 @@
 // Strips packaging off message text so what gets embedded is what the message means.
 // Runs before chunker.ts; pure string in, string out.
 
-// Anchored to the start of a line — an unanchored match would cut "great question" out of a
-// real sentence.
-const fillerPhrasePatterns: readonly RegExp[] = [];
+// The phrases that count as filler. Each matches only at the start of the text and only when it
+// ends at punctuation — that punctuation is what makes a phrase detachable, and without it
+// "Great question about X" is filler and loses its subject. Every alternative is
+// spelled out so a match can never reach past the phrase.
+const fillerPhrasePatterns: readonly RegExp[] = [
+	/^\s*(?:that['’]s a )?(?:great|good|excellent|interesting) question[!.:,]\s*/i,
+	/^\s*(?:great|good|nice) catch[!.:,]\s*/i,
+	/^\s*sure,? i can help(?: with that)?[!.:]\s*/i,
+	/^\s*sure thing[!.:,]\s*/i,
+	/^\s*i(?:['’]d| would) be happy to help(?: with that)?[!.:]\s*/i,
+	/^\s*happy to help[!.:]\s*/i,
+	/^\s*i can (?:definitely |certainly )?help(?: you)? with that[!.:]\s*/i,
+	/^\s*let me (?:explain|clarify)(?: that)?[!.:]\s*/i,
+	/^\s*let me break (?:this|that|it) down(?: for you)?[!.:]\s*/i,
+	/^\s*let me walk you through(?: this| that| it)?[!.:]\s*/i,
+	/^\s*here['’]s how it works[!.:]\s*/i,
+	/^\s*here['’]s what(?:['’]s| is) (?:happening|going on)(?: here)?[!.:]\s*/i,
+	/^\s*you['’]re absolutely right[!.:,]\s*/i,
+	/^\s*i apologize for the confusion[!.:]\s*/i,
+	/^\s*my apologies(?: for that| for the confusion)?[!.:]\s*/i,
+	/^\s*sorry about that[!.:]\s*/i,
+];
 
-// True only when a pattern consumes the whole string, not when one appears inside it.
-export function isFillerPhrase(text: string): boolean {
-	throw new Error("not implemented");
-}
-
-// Filler opens most assistant messages, so leaving it in pulls their embeddings together.
+// Removes filler from the front of the text, including stacked phrases
 export function stripFillerPhrases(text: string): string {
-	throw new Error("not implemented");
+	let strippedText: string = text;
+	let previous: string = strippedText;
+
+	do {
+		previous = strippedText;
+		for (const pattern of fillerPhrasePatterns) {
+			strippedText = strippedText.replace(pattern, "");
+		}
+	} while (strippedText !== previous);
+
+	return strippedText;
 }
 
-// Runs after stripFillerPhrases, which leaves a blank line wherever it removed a phrase.
+// commit
+
+// Collapses incidental whitespace and normalises line endings, leaving paragraph breaks intact
+// because chunker splits on them. Runs after stripFillerPhrases, which can leave a line blank
+// where a phrase used to be.
 export function normalizeWhitespace(text: string): string {
 	throw new Error("not implemented");
 }
 
-// Code is masked because normalizeWhitespace would flatten indentation that carries meaning.
+// commit
+
+// Lifts fenced code blocks out of the text, leaving placeholders behind and handing the blocks
+// back to the caller. Code has to sit out the cleaning steps — inside a block, whitespace is
+// meaning rather than formatting, and normalising it changes what the code says.
 export function preserveCodeBlocks(text: string): {
 	masked: string;
 	blocks: string[];
@@ -28,12 +60,19 @@ export function preserveCodeBlocks(text: string): {
 	throw new Error("not implemented");
 }
 
-// Placeholders carry the array index, so each block returns to where it came from.
+// Puts the blocks back where their placeholders sit, undoing preserveCodeBlocks exactly. Code has
+// to survive byte-identical: it is what a user searches for, and it becomes their result preview.
 export function restoreCodeBlocks(masked: string, blocks: string[]): string {
 	throw new Error("not implemented");
 }
 
-// Order is load-bearing: preserve, strip, normalise, restore.
+// commit
+
+// The entry point: one message's raw text in, the text that actually gets embedded out. Order is
+// load-bearing — preserve, strip, normalise, restore — so that code is out of the text for the
+// steps that would damage it. Returns "" when a message is nothing but filler.
 export function cleanText(text: string): string {
 	throw new Error("not implemented");
 }
+
+// commit

@@ -33,6 +33,24 @@ test("stripFillerPhrases leaves a real sentence built from the same words", () =
 	expect(stripFillerPhrases(sentence)).toBe(sentence);
 });
 
+// "My apologies" sits later in the pattern array than "You're absolutely right", so one sweep in
+// array order strips the first and leaves the second behind. Only repeating until nothing changes
+// catches both.
+test("stripFillerPhrases removes stacked phrases regardless of pattern order", () => {
+	expect(
+		stripFillerPhrases(
+			"My apologies. You're absolutely right, the threshold is 0.7.",
+		),
+	).toBe("the threshold is 0.7.");
+});
+
+// An all-filler message strips to nothing, and empty is the signal processQueue drops it on. The
+// phrases that could be a whole real answer ("Sure.", "Absolutely.") are kept out of the pattern
+// list instead, so nothing meaningful reaches this branch.
+test("stripFillerPhrases strips an all-filler message to empty", () => {
+	expect(stripFillerPhrases("Great question!")).toBe("");
+});
+
 test("preserveCodeBlocks and restoreCodeBlocks round-trip unchanged", () => {
 	const original = `before\n\n${CODE_BLOCK}\n\nafter`;
 	const { masked, blocks } = preserveCodeBlocks(original);

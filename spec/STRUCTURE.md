@@ -205,7 +205,7 @@ Pre-processes message text before embedding. Strips noise without removing meani
 - `normalizeWhitespace(text: string): string` — collapses multiple spaces, trims, and normalises newlines
 
 **Minor functions**
-`isFillerPhrase(text: string): boolean` · `preserveCodeBlocks(text: string): { masked: string; blocks: string[] }` · `restoreCodeBlocks(masked: string, blocks: string[]): string`
+`preserveCodeBlocks(text: string): { masked: string; blocks: string[] }` · `restoreCodeBlocks(masked: string, blocks: string[]): string`
 
 **Module-level constants**
 `fillerPhrasePatterns` · array of regex patterns matching common AI filler phrases stripped by `stripFillerPhrases`
