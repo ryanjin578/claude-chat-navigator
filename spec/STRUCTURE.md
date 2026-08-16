@@ -187,12 +187,12 @@ Handles message chunking. Splits long messages into overlapping chunks and bundl
 **Key functions**
 - `chunkMessage(message: Message, predecessor: Message | null): MessageChunk[]` — produces one or more chunks from a message based on token length
 - `estimateTokenCount(text: string): number` — approximates token count before sending to the API
-- `splitAtSemanticBoundaries(text: string, maxTokens: number): string[]` — splits long text at paragraph or sentence breaks, never inside code blocks
+- `splitAtSemanticBoundaries(text: string, maxTokens: number): string[]` — splits long text at paragraph or sentence breaks
 - `bundleShortMessage(message: Message, predecessor: Message): MessageChunk` — concatenates a short user message with its predecessor for context
 - `prependContextAnchor(chunkText: string, context: string): string` — adds a "User asked X. Claude responded:" prefix to chunks
 
 **Minor functions**
-`needsChunking(message: Message): boolean` · `isCodeBlock(text: string): boolean` · `findCodeBlockBoundaries(text: string): number[]` · `findParagraphBoundaries(text: string): number[]` · `findSentenceBoundaries(text: string): number[]` · `calculateOverlap(maxTokens: number): number`
+`needsChunking(message: Message): boolean` · `findParagraphBoundaries(text: string): number[]` · `findSentenceBoundaries(text: string): number[]` · `calculateOverlap(maxTokens: number): number`
 
 ---
 
@@ -203,9 +203,6 @@ Pre-processes message text before embedding. Strips noise without removing meani
 - `cleanText(text: string): string` — top-level entry that runs all cleaning steps in sequence
 - `stripFillerPhrases(text: string): string` — removes common AI filler like "Great question!" and "Sure, I can help with that"
 - `normalizeWhitespace(text: string): string` — collapses multiple spaces, trims, and normalises newlines
-
-**Minor functions**
-`preserveCodeBlocks(text: string): { masked: string; blocks: string[] }` · `restoreCodeBlocks(masked: string, blocks: string[]): string`
 
 **Module-level constants**
 `fillerPhrasePatterns` · array of regex patterns matching common AI filler phrases stripped by `stripFillerPhrases`

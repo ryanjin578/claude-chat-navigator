@@ -50,29 +50,9 @@ export function normalizeWhitespace(text: string): string {
 		.trim();
 }
 
-// commit
-
-// Lifts fenced code blocks out of the text, leaving placeholders behind and handing the blocks
-// back to the caller. Code has to sit out the cleaning steps — inside a block, whitespace is
-// meaning rather than formatting, and normalising it changes what the code says.
-export function preserveCodeBlocks(text: string): {
-	masked: string;
-	blocks: string[];
-} {
-	throw new Error("not implemented");
-}
-
-// Puts the blocks back where their placeholders sit, undoing preserveCodeBlocks exactly. Code has
-// to survive byte-identical: it is what a user searches for, and it becomes their result preview.
-export function restoreCodeBlocks(masked: string, blocks: string[]): string {
-	throw new Error("not implemented");
-}
-
-// commit
-
-// The entry point: one message's raw text in, the text that actually gets embedded out. Order is
-// load-bearing — preserve, strip, normalise, restore — so that code is out of the text for the
-// steps that would damage it. Returns "" when a message is nothing but filler.
+// The entry point: one message's raw text in, the text that actually gets embedded out. Strip
+// filler first — it leaves a blank line behind, and normalising whitespace is what removes it.
+// Returns "" when a message is nothing but filler.
 export function cleanText(text: string): string {
 	throw new Error("not implemented");
 }

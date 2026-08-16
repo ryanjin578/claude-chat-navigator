@@ -10,16 +10,6 @@ export function estimateTokenCount(text: string): number {
 
 // commit
 
-// Code is kept whole rather than cut at a sentence break that means nothing inside a function.
-export function isCodeBlock(text: string): boolean {
-	throw new Error("not implemented");
-}
-
-// Character offsets in open/close pairs — ranges not to cut inside, not split points.
-export function findCodeBlockBoundaries(text: string): number[] {
-	throw new Error("not implemented");
-}
-
 // Character offsets of the blank-line breaks. The preferred cut: one paragraph, one thought.
 export function findParagraphBoundaries(text: string): number[] {
 	throw new Error("not implemented");
@@ -37,7 +27,7 @@ export function calculateOverlap(maxTokens: number): number {
 
 // Budgets are tokens but boundaries are character offsets: measure each piece with
 // estimateTokenCount, never map a token count back to an offset. Overlap repeats whole pieces.
-// A piece with no boundary in it (a long code block) hard-cuts at maxTokens * 4 characters.
+// A piece with no boundary in it hard-cuts at maxTokens * 4 characters.
 export function splitAtSemanticBoundaries(
 	text: string,
 	maxTokens: number,

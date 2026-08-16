@@ -2,14 +2,8 @@ import { expect, test } from "vitest";
 import {
 	cleanText,
 	normalizeWhitespace,
-	preserveCodeBlocks,
-	restoreCodeBlocks,
 	stripFillerPhrases,
 } from "./text-cleaner";
-
-// Four-space indentation is the point: in Python it is the difference between a return
-// inside the function and one after it.
-const CODE_BLOCK = "```python\ndef greet(name):\n    return f'hi {name}'\n```";
 
 test("normalizeWhitespace collapses runs of spaces and trims the ends", () => {
 	expect(normalizeWhitespace("  hello    world  ")).toBe("hello world");
@@ -98,18 +92,14 @@ test("stripFillerPhrases strips an all-filler message to empty", () => {
 	expect(stripFillerPhrases("Great question!")).toBe("");
 });
 
-test("preserveCodeBlocks and restoreCodeBlocks round-trip unchanged", () => {
-	const original = `before\n\n${CODE_BLOCK}\n\nafter`;
-	const { masked, blocks } = preserveCodeBlocks(original);
-
-	expect(masked).not.toContain("def greet");
-	expect(blocks).toContain(CODE_BLOCK);
-	expect(restoreCodeBlocks(masked, blocks)).toBe(original);
+// Both steps in one call, and in the order that matters: stripping the phrase leaves a blank first
+// line, and only the whitespace step removes it.
+test("cleanText strips filler and tidies the whitespace left behind", () => {
+	expect(cleanText("Great question!\n\nThe   answer   is 42.")).toBe(
+		"The answer is 42.",
+	);
 });
 
-test("cleanText returns code byte-identical while cleaning the prose around it", () => {
-	const cleaned = cleanText(`Great question! Here it is:\n\n${CODE_BLOCK}`);
-
-	expect(cleaned).toContain(CODE_BLOCK);
-	expect(cleaned).not.toContain("Great question!");
+test("cleanText returns empty for a message that is only filler", () => {
+	expect(cleanText("Great question!")).toBe("");
 });

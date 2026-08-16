@@ -21,8 +21,6 @@ function message(text: string, overrides: Partial<Message> = {}): Message {
 	};
 }
 
-const CODE_BLOCK = "```python\ndef greet(name):\n    return f'hi {name}'\n```";
-
 // ~200 tokens, so a handful of these is over budget and the blank lines give the splitter
 // somewhere semantic to cut.
 const PARAGRAPH = `${"lorem ipsum dolor sit amet ".repeat(40)}\n\n`;
@@ -58,17 +56,6 @@ test("splitAtSemanticBoundaries keeps every piece inside the budget", () => {
 	expect(pieces.length).toBeGreaterThan(1);
 	for (const piece of pieces) {
 		expect(estimateTokenCount(piece)).toBeLessThanOrEqual(MAX_TOKENS_PER_CHUNK);
-	}
-});
-
-// Written per-piece rather than as a count, since overlap may legitimately repeat the block.
-test("splitAtSemanticBoundaries never cuts a fenced block in half", () => {
-	const text = `${PARAGRAPH}${CODE_BLOCK}\n\n${PARAGRAPH}`;
-
-	for (const piece of splitAtSemanticBoundaries(text, MAX_TOKENS_PER_CHUNK)) {
-		if (piece.includes("def greet")) {
-			expect(piece).toContain(CODE_BLOCK);
-		}
 	}
 });
 
