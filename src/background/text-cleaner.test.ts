@@ -19,6 +19,53 @@ test("normalizeWhitespace normalises line endings", () => {
 	expect(normalizeWhitespace("one\r\ntwo")).toBe("one\ntwo");
 });
 
+// The contract chunker depends on, and the one the two tests above do not reach: an
+// implementation that collapses every whitespace run to a single character passes both of them
+// while erasing every paragraph boundary in the message.
+test("normalizeWhitespace preserves paragraph breaks", () => {
+	expect(normalizeWhitespace("first\n\nsecond")).toBe("first\n\nsecond");
+});
+
+// Line-ending normalisation runs straight across a blank line, where treating the four characters
+// as one run merges two paragraphs into one.
+test("normalizeWhitespace keeps a paragraph break written as CRLF", () => {
+	expect(normalizeWhitespace("first\r\n\r\nsecond")).toBe("first\n\nsecond");
+});
+
+test("normalizeWhitespace collapses tabs like spaces", () => {
+	expect(normalizeWhitespace("hello\t\tworld")).toBe("hello world");
+});
+
+// stripFillerPhrases returns "" for an all-filler message, so empty and whitespace-only are both
+// shapes that genuinely arrive here.
+test("normalizeWhitespace returns empty for input with no content", () => {
+	expect(normalizeWhitespace("")).toBe("");
+	expect(normalizeWhitespace("  \n\n  ")).toBe("");
+});
+
+// A non-breaking space and an ordinary space look identical but are different characters, so a
+// message carrying one hashes differently and gets re-embedded as though it had changed.
+test("normalizeWhitespace treats a non-breaking space as a space", () => {
+	expect(normalizeWhitespace("hello\u00a0world")).toBe("hello world");
+});
+
+test("normalizeWhitespace collapses more than two newlines to a paragraph break", () => {
+	expect(normalizeWhitespace("first\n\n\n\nsecond")).toBe("first\n\nsecond");
+});
+
+test("normalizeWhitespace removes spaces at the end of a line", () => {
+	expect(normalizeWhitespace("first   \nsecond")).toBe("first\nsecond");
+});
+
+// Blank lines built from spaces, which is what DOM-extracted text actually contains. Removing the
+// trailing spaces is what creates the run of newlines the next rule collapses, so swapping those
+// two rules leaves a three-newline gap here and nowhere else.
+test("normalizeWhitespace collapses blank lines that contain spaces", () => {
+	expect(normalizeWhitespace("first\n   \n   \nsecond")).toBe(
+		"first\n\nsecond",
+	);
+});
+
 test("stripFillerPhrases removes an opening filler phrase", () => {
 	expect(stripFillerPhrases("Great question! The answer is 42.")).toBe(
 		"The answer is 42.",

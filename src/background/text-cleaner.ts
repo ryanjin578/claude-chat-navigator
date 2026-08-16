@@ -39,13 +39,15 @@ export function stripFillerPhrases(text: string): string {
 	return strippedText;
 }
 
-// commit
-
-// Collapses incidental whitespace and normalises line endings, leaving paragraph breaks intact
-// because chunker splits on them. Runs after stripFillerPhrases, which can leave a line blank
-// where a phrase used to be.
+// Makes whitespace consistent without changing structure. Every newline in the middle survives
+// because chunker splits on the blank line between paragraphs.
 export function normalizeWhitespace(text: string): string {
-	throw new Error("not implemented");
+	return text
+		.replace(/[ \t\u00a0]+/g, " ") // covers spaces, tabs, and nbsps
+		.replace(/\r/g, "") // covers carriage return
+		.replace(/ +\n/g, "\n") // covers trailing spaces before newline
+		.replace(/\n{3,}/g, "\n\n") // covers 3 or more newlines
+		.trim();
 }
 
 // commit
