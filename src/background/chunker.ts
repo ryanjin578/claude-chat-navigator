@@ -3,11 +3,13 @@ import type { Message, MessageChunk } from "../shared/types";
 // Turns a message into the units that actually get embedded. Everything downstream — the
 // batcher, the vectors, the records in IndexedDB — counts chunks, never messages.
 
+const CHARS_PER_TOKEN = 4;
+
 // Approximate token count for a string, from its length in characters — roughly four per token.
 // Callers only ever compare it against a budget (MAX_TOKENS_PER_CHUNK, the batcher's per-request
 // cap), so it rounds up: a count under the true one lets an over-budget chunk or batch through.
 export function estimateTokenCount(text: string): number {
-	throw new Error("not implemented");
+	return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
 // commit

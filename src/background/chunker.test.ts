@@ -44,6 +44,11 @@ test("estimateTokenCount of an empty string is 0", () => {
 	expect(estimateTokenCount("")).toBe(0);
 });
 
+// Rounding down would call this 0 and the batcher would treat the text as free.
+test("estimateTokenCount of a string shorter than one token is at least 1", () => {
+	expect(estimateTokenCount("hi")).toBeGreaterThanOrEqual(1);
+});
+
 test("splitAtSemanticBoundaries returns text unchanged when it already fits", () => {
 	expect(splitAtSemanticBoundaries(MEDIUM_TEXT, MAX_TOKENS_PER_CHUNK)).toEqual([
 		MEDIUM_TEXT,
