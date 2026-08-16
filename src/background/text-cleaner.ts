@@ -50,11 +50,11 @@ export function normalizeWhitespace(text: string): string {
 		.trim();
 }
 
-// The entry point: one message's raw text in, the text that actually gets embedded out. Strip
-// filler first — it leaves a blank line behind, and normalising whitespace is what removes it.
-// Returns "" when a message is nothing but filler.
+// The entry point: one message's raw text in, the text that actually gets embedded out. Whitespace
+// is normalised first so the filler patterns only ever meet ordinary spaces — a &nbsp; inside
+// "Great question" defeats them otherwise. Returns "" when a message is nothing but filler.
 export function cleanText(text: string): string {
-	throw new Error("not implemented");
+	return stripFillerPhrases(normalizeWhitespace(text));
 }
 
 // commit
