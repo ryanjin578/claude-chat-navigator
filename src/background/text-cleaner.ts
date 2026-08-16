@@ -56,5 +56,3 @@ export function normalizeWhitespace(text: string): string {
 export function cleanText(text: string): string {
 	return stripFillerPhrases(normalizeWhitespace(text));
 }
-
-// commit
