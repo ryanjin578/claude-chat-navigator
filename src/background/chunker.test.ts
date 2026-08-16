@@ -5,6 +5,8 @@ import {
 	bundleShortMessage,
 	chunkMessage,
 	estimateTokenCount,
+	findParagraphBoundaries,
+	findSentenceBoundaries,
 	splitAtSemanticBoundaries,
 } from "./chunker";
 
@@ -49,10 +51,182 @@ test("estimateTokenCount of a string shorter than one token is at least 1", () =
 	expect(estimateTokenCount("hi")).toBeGreaterThanOrEqual(1);
 });
 
+const TWO_BREAKS = "Alpha beta.\n\nGamma delta.\n\nEpsilon.";
+
+test("findParagraphBoundaries finds one boundary per blank line", () => {
+	expect(findParagraphBoundaries(TWO_BREAKS)).toEqual([13, 27]);
+});
+
+// splitAtSemanticBoundaries slices at these offsets, so one that landed on either newline would
+// leave a blank line clinging to every piece.
+test("findParagraphBoundaries offsets mark where the next paragraph starts", () => {
+	const boundaries = findParagraphBoundaries(TWO_BREAKS);
+
+	expect(boundaries.map((offset) => TWO_BREAKS.slice(offset))).toEqual([
+		"Gamma delta.\n\nEpsilon.",
+		"Epsilon.",
+	]);
+});
+
+// The empty array is what sends splitAtSemanticBoundaries to findSentenceBoundaries.
+test("findParagraphBoundaries returns no boundaries when there is no blank line", () => {
+	expect(findParagraphBoundaries("One paragraph, no blank line.")).toEqual([]);
+});
+
+// A list is single newlines; cutting at one would split it between its items.
+test("findParagraphBoundaries does not treat a single newline as a break", () => {
+	expect(findParagraphBoundaries("first\nsecond\nthird")).toEqual([]);
+});
+
+const FOUR_SENTENCES = "One. Two! Three? Four.";
+
+test("findSentenceBoundaries finds one boundary per . ? and !", () => {
+	expect(findSentenceBoundaries(FOUR_SENTENCES)).toEqual([5, 10, 17]);
+});
+
+test("findSentenceBoundaries offsets mark where the next sentence starts", () => {
+	const boundaries = findSentenceBoundaries(FOUR_SENTENCES);
+
+	expect(boundaries.map((offset) => FOUR_SENTENCES.slice(offset))).toEqual([
+		"Two! Three? Four.",
+		"Three? Four.",
+		"Four.",
+	]);
+});
+
+// Nothing follows it, so a boundary there would produce an empty final piece.
+test("findSentenceBoundaries ignores the mark at the very end of the text", () => {
+	expect(findSentenceBoundaries("Done.")).toEqual([]);
+});
+
+// The empty array is what drops splitAtSemanticBoundaries to its hard character cut.
+test("findSentenceBoundaries returns no boundaries for text without . ? or !", () => {
+	expect(findSentenceBoundaries("- first item\n- second item")).toEqual([]);
+});
+
+// Accepted noise, not a bug: "e.g." reads as a sentence end and cuts a chunk in an odd place.
+// An exception list would be the alternative, and a missed boundary costs more than a spurious
+// one — it leaves a piece over budget and drops it to the mid-word character cut.
+test("findSentenceBoundaries treats an abbreviation as a sentence end", () => {
+	expect(findSentenceBoundaries("See e.g. the file. Done.")).toEqual([9, 19]);
+});
+
+// Both finders have to agree on a sentence that also ends a paragraph, or the piece starts
+// with a leftover blank line.
+test("findSentenceBoundaries clears the whole blank line after a sentence", () => {
+	const text = "End of para.\n\nNext para.";
+
+	expect(findSentenceBoundaries(text)).toEqual(findParagraphBoundaries(text));
+});
+
+// Paragraphs small enough that several fit one chunk and one fits the overlap budget, unlike
+// PARAGRAPH. This is the shape real assistant answers have.
+const SHORT_PARAGRAPHS = Array.from(
+	{ length: 40 },
+	(_, i) => `Paragraph ${i} explains one small idea in a single sentence.`,
+).join("\n\n");
+
+// No blank line anywhere, so paragraphs yield nothing and the sentence rung has to carry it.
+const ONE_LONG_PARAGRAPH = "This is a sentence that runs on a while. ".repeat(
+	60,
+);
+
+// Neither a blank line nor a . ? or !, so both finders come back empty and only the character
+// cut is left.
+const UNBROKEN_TEXT = "x".repeat(5000);
+
 test("splitAtSemanticBoundaries returns text unchanged when it already fits", () => {
 	expect(splitAtSemanticBoundaries(MEDIUM_TEXT, MAX_TOKENS_PER_CHUNK)).toEqual([
 		MEDIUM_TEXT,
 	]);
+});
+
+// The budget is a cap, not a limit to stay under — text sitting exactly on it must not be split.
+test("splitAtSemanticBoundaries leaves text of exactly maxTokens alone", () => {
+	const exact = "a".repeat(MAX_TOKENS_PER_CHUNK * 4);
+
+	expect(estimateTokenCount(exact)).toBe(MAX_TOKENS_PER_CHUNK);
+	expect(splitAtSemanticBoundaries(exact, MAX_TOKENS_PER_CHUNK)).toEqual([
+		exact,
+	]);
+});
+
+// LONG_TEXT ends with a blank line, so its last paragraph boundary is text.length itself. Pairing
+// that with the end of the text spans no characters, and an empty chunk is a junk vector.
+test("splitAtSemanticBoundaries never returns an empty piece", () => {
+	for (const piece of splitAtSemanticBoundaries(
+		LONG_TEXT,
+		MAX_TOKENS_PER_CHUNK,
+	)) {
+		expect(piece).not.toBe("");
+	}
+});
+
+// Catches any piece that was mangled, reordered, or joined across a cut it should not have been.
+test("splitAtSemanticBoundaries returns pieces verbatim from the source", () => {
+	for (const piece of splitAtSemanticBoundaries(
+		SHORT_PARAGRAPHS,
+		MAX_TOKENS_PER_CHUNK,
+	)) {
+		expect(SHORT_PARAGRAPHS).toContain(piece);
+	}
+});
+
+test("splitAtSemanticBoundaries covers the source from first character to last", () => {
+	const pieces = splitAtSemanticBoundaries(
+		SHORT_PARAGRAPHS,
+		MAX_TOKENS_PER_CHUNK,
+	);
+	const first = pieces[0];
+	const last = pieces[pieces.length - 1];
+
+	if (first === undefined || last === undefined) {
+		throw new Error("expected at least one piece");
+	}
+
+	expect(SHORT_PARAGRAPHS.startsWith(first)).toBe(true);
+	expect(SHORT_PARAGRAPHS.endsWith(last)).toBe(true);
+});
+
+// The paragraph opening the second piece has to appear in the first as well, or nothing was
+// repeated and calculateOverlap is wired up but doing nothing.
+test("splitAtSemanticBoundaries repeats a whole paragraph across a cut", () => {
+	const pieces = splitAtSemanticBoundaries(
+		SHORT_PARAGRAPHS,
+		MAX_TOKENS_PER_CHUNK,
+	);
+	const second = pieces[1];
+
+	if (second === undefined) {
+		throw new Error("expected more than one piece");
+	}
+
+	expect(pieces[0]).toContain(second.slice(0, second.indexOf("\n\n") + 2));
+});
+
+test("splitAtSemanticBoundaries falls back to sentence ends with no blank line", () => {
+	const pieces = splitAtSemanticBoundaries(
+		ONE_LONG_PARAGRAPH,
+		MAX_TOKENS_PER_CHUNK,
+	);
+
+	expect(pieces.length).toBeGreaterThan(1);
+	for (const piece of pieces) {
+		expect(estimateTokenCount(piece)).toBeLessThanOrEqual(MAX_TOKENS_PER_CHUNK);
+		expect(piece.startsWith("This is")).toBe(true);
+	}
+});
+
+// The last resort: no boundary of either kind, so pieces are cut on character count and rejoin
+// exactly — a blind cut leaves nothing to overlap with.
+test("splitAtSemanticBoundaries cuts text that has no boundary at all", () => {
+	const pieces = splitAtSemanticBoundaries(UNBROKEN_TEXT, MAX_TOKENS_PER_CHUNK);
+
+	expect(pieces.length).toBeGreaterThan(1);
+	for (const piece of pieces) {
+		expect(estimateTokenCount(piece)).toBeLessThanOrEqual(MAX_TOKENS_PER_CHUNK);
+	}
+	expect(pieces.join("")).toBe(UNBROKEN_TEXT);
 });
 
 test("splitAtSemanticBoundaries keeps every piece inside the budget", () => {

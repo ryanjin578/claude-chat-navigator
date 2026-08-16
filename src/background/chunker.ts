@@ -1,3 +1,4 @@
+import { CHUNK_OVERLAP_RATIO } from "../shared/constants";
 import type { Message, MessageChunk } from "../shared/types";
 
 // Turns a message into the units that actually get embedded. Everything downstream — the
@@ -12,40 +13,138 @@ export function estimateTokenCount(text: string): number {
 	return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
-// commit
-
 // Character offsets of the blank lines between paragraphs — the preferred cut, since one
 // paragraph is one thought. Each offset is the index where the text after the blank line begins,
 // the same convention findSentenceBoundaries uses.
 export function findParagraphBoundaries(text: string): number[] {
-	throw new Error("not implemented");
+	const paragraphBoundaries: number[] = [];
+	let nextIndex: number = 0;
+
+	while (true) {
+		const index = text.indexOf("\n\n", nextIndex);
+
+		if (index === -1) break;
+
+		nextIndex = index + 2;
+		paragraphBoundaries.push(nextIndex);
+	}
+
+	return paragraphBoundaries;
 }
 
 // Character offsets one past a sentence-ending . ? or !, same convention as
 // findParagraphBoundaries. The fallback cut when a single paragraph is over budget by itself.
 export function findSentenceBoundaries(text: string): number[] {
-	throw new Error("not implemented");
+	return [...text.matchAll(/[.?!]\s+/g)].map(
+		(match) => match.index + match[0].length,
+	);
 }
 
 // How many tokens from the end of one piece splitAtSemanticBoundaries repeats at the start of the
-// next, derived from maxTokens and CHUNK_OVERLAP_RATIO. Without the repeat, a sentence the split
-// cuts in half lands whole in neither piece and matches neither.
+// next, derived from maxTokens and CHUNK_OVERLAP_RATIO. The repeat carries the lead-in across a
+// cut, so a thought running from one piece into the next is embedded whole in the second.
 export function calculateOverlap(maxTokens: number): number {
-	throw new Error("not implemented");
+	return Math.floor(maxTokens * CHUNK_OVERLAP_RATIO);
+}
+
+// The text lying between consecutive boundaries, which is what the finders describe but do not
+// return — they give breaks only, so the two ends of the text are supplied here. A break already
+// sitting at text.length spans nothing, and an empty span is dropped rather than embedded.
+function spansBetween(text: string, boundaries: number[]): string[] {
+	const edges = [0, ...boundaries, text.length];
+	const spans: string[] = [];
+
+	for (let i = 0; i < edges.length - 1; i++) {
+		const start = edges[i];
+		const end = edges[i + 1];
+
+		if (start === undefined || end === undefined) continue;
+
+		const span = text.slice(start, end);
+
+		if (span !== "") spans.push(span);
+	}
+
+	return spans;
 }
 
 // Splits text into pieces each inside maxTokens, returning [text] unchanged when it already fits.
 // Budgets are tokens but boundaries are character offsets: measure each candidate piece with
-// estimateTokenCount, never convert a token count back into an offset. Overlap repeats whole
-// pieces. A stretch with no boundary inside it is cut at maxTokens * 4 characters, the last resort.
+// estimateTokenCount, never convert a token count back into an offset. Pieces overlap by whole
+// paragraphs or sentences. A stretch with neither is cut at maxTokens * 4 characters, the last
+// resort and the only cut that can sever a word.
 export function splitAtSemanticBoundaries(
 	text: string,
 	maxTokens: number,
 ): string[] {
-	throw new Error("not implemented");
-}
+	if (estimateTokenCount(text) <= maxTokens) return [text];
 
-// commit
+	const hardCutSize = maxTokens * CHARS_PER_TOKEN;
+	const units: string[] = [];
+
+	for (const paragraph of spansBetween(text, findParagraphBoundaries(text))) {
+		if (estimateTokenCount(paragraph) <= maxTokens) {
+			units.push(paragraph);
+			continue;
+		}
+
+		for (const sentence of spansBetween(
+			paragraph,
+			findSentenceBoundaries(paragraph),
+		)) {
+			if (estimateTokenCount(sentence) <= maxTokens) {
+				units.push(sentence);
+				continue;
+			}
+
+			for (let i = 0; i < sentence.length; i += hardCutSize) {
+				units.push(sentence.slice(i, i + hardCutSize));
+			}
+		}
+	}
+
+	const overlap = calculateOverlap(maxTokens);
+	const pieces: string[] = [];
+	let start = 0;
+
+	while (start < units.length) {
+		let end = start;
+		let piece = "";
+
+		while (end < units.length) {
+			const unit = units[end];
+
+			if (unit === undefined) break;
+			if (estimateTokenCount(piece + unit) > maxTokens) break;
+
+			piece += unit;
+			end++;
+		}
+
+		pieces.push(piece);
+
+		if (end >= units.length) break;
+
+		// Stopping at start + 1 keeps start increasing, so a raised CHUNK_OVERLAP_RATIO cannot
+		// stall the loop on a piece it re-emits forever.
+		let nextStart = end;
+		let repeated = "";
+
+		while (nextStart > start + 1) {
+			const previous = units[nextStart - 1];
+
+			if (previous === undefined) break;
+			if (estimateTokenCount(previous + repeated) > overlap) break;
+
+			repeated = previous + repeated;
+			nextStart--;
+		}
+
+		start = nextStart;
+	}
+
+	return pieces;
+}
 
 // One chunk out of two messages: the predecessor's text, then the short one's, because "yes, do
 // that" has no subject to embed alone. Every other field is the short message's own — a result
