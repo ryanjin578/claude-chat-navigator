@@ -92,6 +92,17 @@ test("getApiKey returns null when no key has been set", async () => {
 	expect(await getApiKey()).toBeNull();
 });
 
+// setApiKey cannot write either of these, but storage is a trust boundary and an older version
+// could have. Both must read as "no key" so the caller routes to onboarding rather than sending an
+// empty Authorization header to Voyage and getting a 401 back.
+test("getApiKey returns null when the stored key is not a usable string", async () => {
+	stored.set("voyageApiKey", "");
+	expect(await getApiKey()).toBeNull();
+
+	stored.set("voyageApiKey", 12345);
+	expect(await getApiKey()).toBeNull();
+});
+
 test("getApiKey returns the key exactly as it was written", async () => {
 	await setApiKey(API_KEY);
 

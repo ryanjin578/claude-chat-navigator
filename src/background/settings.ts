@@ -53,10 +53,12 @@ export async function updateSetting<K extends keyof Settings>(
 // absence — a fresh install before onboarding — and the caller branches on it rather than treating
 // it as failure. Never log the return value.
 export async function getApiKey(): Promise<string | null> {
-	throw new Error("not implemented");
-}
+	const stored = (await chrome.storage.local.get(API_KEY_STORAGE_KEY))[
+		API_KEY_STORAGE_KEY
+	];
 
-// commit
+	return typeof stored === "string" && stored !== "" ? stored : null;
+}
 
 // SECURITY: the only writer of the API key.
 // Trims the key and stores it, throwing ApiKeyError if what is left is empty. This is a shape
