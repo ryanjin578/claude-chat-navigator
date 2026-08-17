@@ -149,6 +149,17 @@ test("clearAllSettings erases the API key", async () => {
 	expect(await getApiKey()).toBeNull();
 });
 
+// It clears the whole local namespace rather than removing three named keys, which is only correct
+// because this module is the sole writer. The failure mode is deliberate: a settings key added
+// later is wiped automatically, where a hand-maintained list would silently outlive the reset.
+test("clearAllSettings empties the whole local namespace", async () => {
+	stored.set("somethingElse", "written by a module that should not exist");
+
+	await clearAllSettings();
+
+	expect(stored.size).toBe(0);
+});
+
 test("isFirstRun is true before onboarding and false after", async () => {
 	expect(await isFirstRun()).toBe(true);
 

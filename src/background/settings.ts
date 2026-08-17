@@ -78,10 +78,8 @@ export async function setApiKey(key: string): Promise<void> {
 // getSettings() reads defaults and the next getApiKey() reads null. This is the storage half of the
 // options page's resetEverything; clearIndex must not call it, since that path keeps the key.
 export async function clearAllSettings(): Promise<void> {
-	throw new Error("not implemented");
+	await chrome.storage.local.clear();
 }
-
-// commit
 
 // True until markFirstRunComplete has run. Decides whether an install opens the onboarding wizard,
 // so it must read false only after the flag is actually written, never on a storage failure.
