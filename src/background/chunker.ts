@@ -1,4 +1,4 @@
-import { CHUNK_OVERLAP_RATIO } from "../shared/constants";
+import { CHUNK_OVERLAP_RATIO, MAX_TOKENS_PER_CHUNK } from "../shared/constants";
 import type { Message, MessageChunk } from "../shared/types";
 
 // Turns a message into the units that actually get embedded. Everything downstream — the
@@ -160,10 +160,25 @@ export function bundleShortMessage(
 	message: Message,
 	predecessor: Message,
 ): MessageChunk {
-	throw new Error("not implemented");
-}
+	const separator = "\n\n";
+	const room =
+		MAX_TOKENS_PER_CHUNK * CHARS_PER_TOKEN -
+		message.text.length -
+		separator.length;
 
-// commit
+	const bundledText = `${predecessor.text.slice(-room)}${separator}${message.text}`;
+
+	return {
+		messageId: message.id,
+		chatId: message.chatId,
+		chunkIndex: 0,
+		text: bundledText,
+		role: message.role,
+		timestamp: message.timestamp,
+		position: message.position,
+		contentHash: message.contentHash,
+	};
+}
 
 // True when the message's text is over MAX_TOKENS_PER_CHUNK, which is chunkMessage's signal to
 // split it. Assumes cleanText has run — filler counted here would split a message that fits.

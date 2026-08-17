@@ -265,17 +265,16 @@ test("chunkMessage splits a long message into chunks indexed from 0", () => {
 	expect(chunks.every((chunk) => chunk.messageId === source.id)).toBe(true);
 });
 
+const PREDECESSOR = message("Which file holds the selectors?", {
+	id: "msg-1",
+	role: "user",
+	position: 3,
+	contentHash: "hash-1",
+});
+const SHORT = message("yes, do that", { role: "user" });
+
 test("chunkMessage bundles a short message with its predecessor", () => {
-	const predecessor = message("Which file holds the selectors?", {
-		id: "msg-1",
-		role: "user",
-		position: 3,
-		contentHash: "hash-1",
-	});
-	const chunks = chunkMessage(
-		message("yes, do that", { role: "user" }),
-		predecessor,
-	);
+	const chunks = chunkMessage(SHORT, PREDECESSOR);
 
 	expect(chunks).toHaveLength(1);
 	expect(chunks[0]?.text).toContain("yes, do that");
@@ -294,17 +293,58 @@ test("chunkMessage leaves the chat's first message unbundled", () => {
 
 // Get this backwards and every bundled result scrolls the user to the wrong message.
 test("a bundled chunk keeps the short message's identity, not the predecessor's", () => {
-	const predecessor = message("Which file holds the selectors?", {
-		id: "msg-1",
-		role: "user",
-		position: 3,
-		contentHash: "hash-1",
-	});
-	const short = message("yes, do that", { role: "user" });
-	const chunk = bundleShortMessage(short, predecessor);
+	const chunk = bundleShortMessage(SHORT, PREDECESSOR);
 
-	expect(chunk.messageId).toBe(short.id);
-	expect(chunk.position).toBe(short.position);
-	expect(chunk.role).toBe(short.role);
-	expect(chunk.contentHash).toBe(short.contentHash);
+	expect(chunk.messageId).toBe(SHORT.id);
+	expect(chunk.position).toBe(SHORT.position);
+	expect(chunk.role).toBe(SHORT.role);
+	expect(chunk.contentHash).toBe(SHORT.contentHash);
+	expect(chunk.chatId).toBe(SHORT.chatId);
+	expect(chunk.timestamp).toBe(SHORT.timestamp);
+});
+
+// A bundle is the only chunk its message produces, so there is nothing to number.
+test("a bundled chunk is chunk 0", () => {
+	expect(bundleShortMessage(SHORT, PREDECESSOR).chunkIndex).toBe(0);
+});
+
+// The existing bundling assertions are two toContain calls, which pass just as happily on a
+// reversed bundle. The predecessor supplies the subject "yes, do that" lacks, so it comes first.
+test("a bundled chunk puts the predecessor's text before the short message's", () => {
+	const { text } = bundleShortMessage(SHORT, PREDECESSOR);
+
+	expect(text.indexOf(PREDECESSOR.text)).toBeLessThan(text.indexOf(SHORT.text));
+});
+
+// predecessor has no length cap, and a one-line reply after a long answer is the common case.
+test("a bundled chunk stays inside the budget when the predecessor is long", () => {
+	const chunk = bundleShortMessage(SHORT, message(LONG_TEXT, { id: "msg-1" }));
+
+	expect(estimateTokenCount(chunk.text)).toBeLessThanOrEqual(
+		MAX_TOKENS_PER_CHUNK,
+	);
+});
+
+// Distinct first and last words, so a test can tell which end of a truncated predecessor survived.
+const LONG_PREDECESSOR = `opening-marker ${LONG_TEXT}closing-marker`;
+
+// The predecessor is truncated to fit, not dropped — returning the short message with no context
+// is the subject-less vector bundling exists to prevent, and it fails silently. Its end is what
+// survives, because that is what "yes, do that" is answering.
+test("a bundled chunk keeps the end of a long predecessor and drops its start", () => {
+	const chunk = bundleShortMessage(
+		SHORT,
+		message(LONG_PREDECESSOR, { id: "msg-1" }),
+	);
+
+	expect(chunk.text).toContain("closing-marker");
+	expect(chunk.text).not.toContain("opening-marker");
+});
+
+// Only the borrowed context may be trimmed to fit — the short message is the thing being indexed,
+// and a bundle that drops half of it points the user at text the chunk no longer contains.
+test("a bundled chunk keeps the short message's text whole", () => {
+	const chunk = bundleShortMessage(SHORT, message(LONG_TEXT, { id: "msg-1" }));
+
+	expect(chunk.text).toContain(SHORT.text);
 });
