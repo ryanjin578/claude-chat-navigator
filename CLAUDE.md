@@ -123,7 +123,9 @@ The developer writes TypeScript only — no HTML or CSS. Mirrors the dry-run dis
 - `options.ts` — `loadCurrentSettings`, `renderAnalyticsDashboard`, `showStorageUsage`, `handleFormSubmit`, `showConfirmationDialog`, `showSuccessToast`, `showErrorToast`, `formatBytes`, `bindEventListeners`
 - `onboarding.ts` — `goToStep`, `updateProgressIndicator`, `showStepError`, `bindStepEventListeners`, `openVoyageSignup`, `copyToClipboard`
 
-**HAND (everything else):** all of `shared/` and `background/`, `content/index.ts`, `keystroke-interceptor.ts`, `chat-observer.ts`, `result-jumper.ts`, all tests, and the paid-API and destructive paths inside mixed files — `handleResultClick`, `handleKeyboardNavigation`, `saveApiKey`, `clearIndex`, `resetEverything`, `validateAndSaveKey`, `markOnboardingComplete`.
+**`background/settings.ts` is GEN (developer-authorized, 2026-08-17):** thin `chrome.storage.local` wrappers with no domain logic — it exercises Chrome extension plumbing, not the embedding/search core the developer is building to learn. Its tests stay HAND and pin the contract. Nothing in Security relaxes: the module is still the only door to the API key, `chrome.storage.sync` is still banned, and the `// SECURITY:` markers on `getApiKey`, `setApiKey`, and `clearAllSettings` still mean STOP and ask before editing them. Its callers stay HAND — `saveApiKey`, `resetEverything`, and `validateAndSaveKey` decide *when* the key is written and erased.
+
+**HAND (everything else):** all of `shared/` and `background/` except `settings.ts`, `content/index.ts`, `keystroke-interceptor.ts`, `chat-observer.ts`, `result-jumper.ts`, all tests, and the paid-API and destructive paths inside mixed files — `handleResultClick`, `handleKeyboardNavigation`, `saveApiKey`, `clearIndex`, `resetEverything`, `validateAndSaveKey`, `markOnboardingComplete`.
 
 **`dom-reader.ts` is GEN from pasted HTML:** AI writes it, but only against live claude.ai HTML the developer pastes from DevTools. The DOM rule above is unchanged — never from guessed selectors.
 
