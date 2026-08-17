@@ -1,0 +1,181 @@
+import "fake-indexeddb/auto";
+import { beforeEach, expect, test } from "vitest";
+import { EMBEDDING_DIM } from "../shared/constants";
+import type { EmbeddingRecord } from "../shared/types";
+import {
+	clearAll,
+	estimateRecordSize,
+	getEmbeddingsForChat,
+	getOrCreateChat,
+	getStorageStats,
+	init,
+	isMessageIndexed,
+	markChatIndexed,
+	storeEmbeddings,
+} from "./database";
+
+function vector(seed: number): Float32Array {
+	return Float32Array.from(
+		{ length: EMBEDDING_DIM },
+		(_, i) => (seed + i) / 1000,
+	);
+}
+
+function record(overrides: Partial<EmbeddingRecord> = {}): EmbeddingRecord {
+	return {
+		id: "msg-1:0",
+		chatId: "chat-1",
+		messageId: "msg-1",
+		chunkIndex: 0,
+		text: "the quick brown fox",
+		vector: vector(1),
+		role: "assistant",
+		timestamp: 1_700_000_000_000,
+		position: 4,
+		contentHash: "hash-1",
+		...overrides,
+	};
+}
+
+beforeEach(async () => {
+	await init();
+	await clearAll();
+});
+
+// The whole point of the store: a vector written today must come back bit-for-bit, or every
+// similarity score computed against it is quietly wrong.
+test("a stored record reads back with its vector byte-identical", async () => {
+	const original = record();
+
+	await storeEmbeddings([original]);
+	const read = (await getEmbeddingsForChat("chat-1"))[0];
+
+	expect(read).toBeDefined();
+	expect(read?.vector).toBeInstanceOf(Float32Array);
+	expect(read?.vector).toEqual(original.vector);
+});
+
+test("every field of a stored record survives the round trip", async () => {
+	const original = record();
+
+	await storeEmbeddings([original]);
+
+	expect((await getEmbeddingsForChat("chat-1"))[0]).toEqual(original);
+});
+
+test("getEmbeddingsForChat returns only the requested chat", async () => {
+	await storeEmbeddings([
+		record({ id: "a:0", messageId: "a", chatId: "chat-1" }),
+		record({ id: "b:0", messageId: "b", chatId: "chat-2" }),
+	]);
+
+	const embeddings = await getEmbeddingsForChat("chat-1");
+
+	expect(embeddings.map((embedding) => embedding.messageId)).toEqual(["a"]);
+});
+
+test("getEmbeddingsForChat returns an empty array for a chat that was never indexed", async () => {
+	expect(await getEmbeddingsForChat("chat-never-opened")).toEqual([]);
+});
+
+// A record written under a different EMBEDDING_DIM is still schema-valid, so nothing but the
+// reader can catch it. Letting one through means a length mismatch inside the dot product.
+test("getEmbeddingsForChat drops records whose vector is not EMBEDDING_DIM long", async () => {
+	await storeEmbeddings([
+		record({ vector: new Float32Array(EMBEDDING_DIM / 2) }),
+	]);
+
+	expect(await getEmbeddingsForChat("chat-1")).toEqual([]);
+});
+
+test("isMessageIndexed is true for a stored message at its stored hash", async () => {
+	await storeEmbeddings([record({ contentHash: "hash-1" })]);
+
+	expect(await isMessageIndexed("msg-1", "hash-1")).toBe(true);
+});
+
+// The edit case, and the reason the hash is half the check: same message, new text, must re-embed.
+test("isMessageIndexed is false when the message was edited", async () => {
+	await storeEmbeddings([record({ contentHash: "hash-1" })]);
+
+	expect(await isMessageIndexed("msg-1", "hash-2")).toBe(false);
+});
+
+test("isMessageIndexed is false for a message that was never stored", async () => {
+	expect(await isMessageIndexed("msg-absent", "hash-1")).toBe(false);
+});
+
+test("storeEmbeddings replaces a record with the same id rather than duplicating it", async () => {
+	await storeEmbeddings([record({ text: "first" })]);
+	await storeEmbeddings([record({ text: "second" })]);
+
+	const embeddings = await getEmbeddingsForChat("chat-1");
+
+	expect(embeddings).toHaveLength(1);
+	expect(embeddings[0]?.text).toBe("second");
+});
+
+// The shrink-edit case delete-then-put exists for: an edited message that re-chunks to fewer
+// pieces must not leave its old trailing chunks searchable at the old hash.
+test("storeEmbeddings drops a message's stale chunks when it re-chunks to fewer", async () => {
+	await storeEmbeddings([
+		record({ id: "msg-1:0", chunkIndex: 0, contentHash: "hash-1" }),
+		record({ id: "msg-1:1", chunkIndex: 1, contentHash: "hash-1" }),
+		record({ id: "msg-1:2", chunkIndex: 2, contentHash: "hash-1" }),
+	]);
+
+	await storeEmbeddings([
+		record({ id: "msg-1:0", chunkIndex: 0, contentHash: "hash-edited" }),
+	]);
+
+	const embeddings = await getEmbeddingsForChat("chat-1");
+
+	expect(embeddings).toHaveLength(1);
+	expect(embeddings[0]?.contentHash).toBe("hash-edited");
+	expect(await isMessageIndexed("msg-1", "hash-1")).toBe(false);
+});
+
+test("getOrCreateChat returns a row for a chat that has never been seen", async () => {
+	expect(await getOrCreateChat("chat-new")).toEqual({
+		chatId: "chat-new",
+		lastIndexedAt: 0,
+	});
+});
+
+test("markChatIndexed is readable through getOrCreateChat", async () => {
+	await markChatIndexed("chat-1", 1_700_000_000_000);
+
+	expect((await getOrCreateChat("chat-1")).lastIndexedAt).toBe(
+		1_700_000_000_000,
+	);
+});
+
+test("clearAll empties the embeddings and the chat metadata", async () => {
+	await storeEmbeddings([record()]);
+	await markChatIndexed("chat-1", 1_700_000_000_000);
+
+	await clearAll();
+
+	expect(await getEmbeddingsForChat("chat-1")).toEqual([]);
+	expect((await getOrCreateChat("chat-1")).lastIndexedAt).toBe(0);
+});
+
+test("getStorageStats counts the stored records", async () => {
+	await storeEmbeddings([
+		record({ id: "a:0", messageId: "a" }),
+		record({ id: "b:0", messageId: "b" }),
+	]);
+
+	const stats = await getStorageStats();
+
+	expect(stats.count).toBe(2);
+	expect(stats.bytes).toBeGreaterThanOrEqual(2 * EMBEDDING_DIM * 4);
+});
+
+// The vector is 4 KB and the text is a few dozen bytes, so an estimate that forgot the vector
+// would be off by orders of magnitude rather than a little.
+test("estimateRecordSize is at least the vector's own byte length", async () => {
+	expect(estimateRecordSize(record())).toBeGreaterThanOrEqual(
+		EMBEDDING_DIM * 4,
+	);
+});
