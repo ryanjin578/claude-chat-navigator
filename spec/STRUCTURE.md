@@ -241,17 +241,16 @@ Wraps IndexedDB via Dexie.js. Defines the schema, handles migrations, and expose
 
 **Key functions**
 - `init(): Promise<void>` — opens the IndexedDB connection, runs pending migrations, and attaches indices. Also calls navigator.storage.persist() to request durable storage.
-- `storeEmbeddings(records: EmbeddingRecord[]): Promise<void>` — writes a batch of embedding records to the object store
+- `storeEmbeddings(records: EmbeddingRecord[]): Promise<void>` — writes a batch of embedding records in one transaction, first deleting each batched message's existing chunks so a message that re-chunks to fewer pieces leaves no stale chunks behind
 - `getEmbeddingsForChat(chatId: string): Promise<EmbeddingRecord[]>` — loads all embeddings for a specific chat
 - `isMessageIndexed(messageId: string, contentHash: string): Promise<boolean>` — keys-only index check. Does not load Float32Array data. Used by the queue before re-embedding.
-- `getChunksForMessage(messageId: string): Promise<EmbeddingRecord[]>` — returns all chunk records for a parent message. Used when loading embeddings for similarity search.
 - `markChatIndexed(chatId: string, timestamp: number): Promise<void>` — updates chat-level indexing metadata
 - `clearAll(): Promise<void>` — wipes all stored embeddings and metadata
 - `getStorageStats(): Promise<{ count: number; bytes: number }>` — returns total record count and estimated storage usage in bytes
 - `runMigrations(currentVersion: number): Promise<void>` — applies schema changes on database version upgrade
 
 **Minor functions**
-`defineSchema(): void` · `getOrCreateChat(chatId: string): Promise<ChatMetadata>` · `updateContentHash(messageId: string, hash: string): Promise<void>` · `deleteEmbeddingsForChat(chatId: string): Promise<void>` · `estimateRecordSize(record: EmbeddingRecord): number`
+`defineSchema(): void` · `getOrCreateChat(chatId: string): Promise<ChatMetadata>` · `estimateRecordSize(record: EmbeddingRecord): number`
 
 ---
 
