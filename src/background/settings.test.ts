@@ -80,6 +80,14 @@ test("getSettings falls back per field when the stored blob is not a valid Setti
 	expect(await getSettings()).toEqual(getDefaultSettings());
 });
 
+// The blob itself, not just a field, can be the wrong shape — an older version could have written
+// the bare value rather than an object. Reading a property off that must not throw.
+test("getSettings returns the defaults when the stored blob is not an object", async () => {
+	stored.set("settings", "enabled");
+
+	expect(await getSettings()).toEqual(getDefaultSettings());
+});
+
 test("getApiKey returns null when no key has been set", async () => {
 	expect(await getApiKey()).toBeNull();
 });

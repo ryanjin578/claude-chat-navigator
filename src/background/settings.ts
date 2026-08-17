@@ -12,14 +12,26 @@ const FIRST_RUN_STORAGE_KEY = "firstRunComplete";
 // The settings a fresh install starts with, and the fallback every field of a stored blob is
 // checked against. Sole owner of the "off by default or on by default" answer.
 export function getDefaultSettings(): Settings {
-	throw new Error("not implemented");
+	return { enabled: true };
 }
 
 // Reads the whole Settings object, filling any field that is missing or the wrong type from
 // getDefaultSettings(). Storage is a trust boundary: a blob written by an older version can be
 // partial or stale, so a field is used only once its type is confirmed, never because it is there.
 export async function getSettings(): Promise<Settings> {
-	throw new Error("not implemented");
+	const defaults = getDefaultSettings();
+	const stored = (await chrome.storage.local.get(SETTINGS_STORAGE_KEY))[
+		SETTINGS_STORAGE_KEY
+	];
+
+	if (typeof stored !== "object" || stored === null) return defaults;
+
+	return {
+		enabled:
+			"enabled" in stored && typeof stored.enabled === "boolean"
+				? stored.enabled
+				: defaults.enabled,
+	};
 }
 
 // Writes one setting, leaving the rest as they are. Settings live in a single stored blob, so this
@@ -29,10 +41,12 @@ export async function updateSetting<K extends keyof Settings>(
 	key: K,
 	value: Settings[K],
 ): Promise<void> {
-	throw new Error("not implemented");
-}
+	const settings = await getSettings();
 
-// commit
+	await chrome.storage.local.set({
+		[SETTINGS_STORAGE_KEY]: { ...settings, [key]: value },
+	});
+}
 
 // SECURITY: one of only two functions that touch the API key.
 // Returns the stored Voyage API key, or null when the user has not set one. Null is an expected
