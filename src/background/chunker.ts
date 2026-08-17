@@ -49,10 +49,14 @@ export function calculateOverlap(maxTokens: number): number {
 
 // The text lying between consecutive boundaries, which is what the finders describe but do not
 // return — they give breaks only, so the two ends of the text are supplied here. A break already
-// sitting at text.length spans nothing, and an empty span is dropped rather than embedded.
-function spansBetween(text: string, boundaries: number[]): string[] {
+// sitting at text.length covers no characters, and that empty segment is dropped rather than
+// embedded.
+function segmentsBetweenBoundaries(
+	text: string,
+	boundaries: number[],
+): string[] {
 	const edges = [0, ...boundaries, text.length];
-	const spans: string[] = [];
+	const segments: string[] = [];
 
 	for (let i = 0; i < edges.length - 1; i++) {
 		const start = edges[i];
@@ -60,12 +64,12 @@ function spansBetween(text: string, boundaries: number[]): string[] {
 
 		if (start === undefined || end === undefined) continue;
 
-		const span = text.slice(start, end);
+		const segment = text.slice(start, end);
 
-		if (span !== "") spans.push(span);
+		if (segment !== "") segments.push(segment);
 	}
 
-	return spans;
+	return segments;
 }
 
 // Splits text into pieces each inside maxTokens, returning [text] unchanged when it already fits.
@@ -82,13 +86,16 @@ export function splitAtSemanticBoundaries(
 	const hardCutSize = maxTokens * CHARS_PER_TOKEN;
 	const units: string[] = [];
 
-	for (const paragraph of spansBetween(text, findParagraphBoundaries(text))) {
+	for (const paragraph of segmentsBetweenBoundaries(
+		text,
+		findParagraphBoundaries(text),
+	)) {
 		if (estimateTokenCount(paragraph) <= maxTokens) {
 			units.push(paragraph);
 			continue;
 		}
 
-		for (const sentence of spansBetween(
+		for (const sentence of segmentsBetweenBoundaries(
 			paragraph,
 			findSentenceBoundaries(paragraph),
 		)) {

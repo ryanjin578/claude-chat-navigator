@@ -192,7 +192,7 @@ Handles message chunking. Splits long messages into overlapping chunks and bundl
 - `prependContextAnchor(chunkText: string, context: string): string` — adds a "User asked X. Claude responded:" prefix to chunks
 
 **Minor functions**
-`needsChunking(message: Message): boolean` · `findParagraphBoundaries(text: string): number[]` · `findSentenceBoundaries(text: string): number[]` · `calculateOverlap(maxTokens: number): number` · `spansBetween(text: string, boundaries: number[]): string[]` — module-private; turns either finder's breaks into the text between them, supplying the two ends the finders omit
+`needsChunking(message: Message): boolean` · `findParagraphBoundaries(text: string): number[]` · `findSentenceBoundaries(text: string): number[]` · `calculateOverlap(maxTokens: number): number` · `segmentsBetweenBoundaries(text: string, boundaries: number[]): string[]` — module-private; turns either finder's breaks into the text between them, supplying the two ends the finders omit
 
 ---
 
