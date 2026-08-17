@@ -31,10 +31,15 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.0",
+		"@types/chrome": "^0.2.6",
 		"esbuild": "^0.28.1",
+		"fake-indexeddb": "^6.2.5",
 		"husky": "^9.1.7",
 		"lint-staged": "^17.0.7",
 		"typescript": "^6.0.3",
 		"vitest": "^4.1.9"
+	},
+	"dependencies": {
+		"dexie": "^4.4.5"
 	}
 }
