@@ -3,10 +3,13 @@ import { MAX_TOKENS_PER_CHUNK } from "../shared/constants";
 import type { Message } from "../shared/types";
 import {
 	bundleShortMessage,
+	calculateOverlap,
 	chunkMessage,
 	estimateTokenCount,
 	findParagraphBoundaries,
 	findSentenceBoundaries,
+	needsChunking,
+	prependContextAnchor,
 	splitAtSemanticBoundaries,
 } from "./chunker";
 
@@ -188,6 +191,27 @@ test("splitAtSemanticBoundaries covers the source from first character to last",
 	expect(SHORT_PARAGRAPHS.endsWith(last)).toBe(true);
 });
 
+// The test above only checks the two ends, so a paragraph lost out of the middle slips past it.
+test("splitAtSemanticBoundaries leaves no part of the source out of every piece", () => {
+	const pieces = splitAtSemanticBoundaries(
+		SHORT_PARAGRAPHS,
+		MAX_TOKENS_PER_CHUNK,
+	);
+
+	for (const paragraph of SHORT_PARAGRAPHS.split("\n\n")) {
+		expect(pieces.some((piece) => piece.includes(paragraph))).toBe(true);
+	}
+});
+
+// At 0 the backward walk repeats nothing and the overlap is wired up but dead; at maxTokens it
+// could rewind a whole piece, which is what the start + 1 floor exists to survive.
+test("calculateOverlap leaves room to repeat without swallowing a whole piece", () => {
+	const overlap = calculateOverlap(MAX_TOKENS_PER_CHUNK);
+
+	expect(overlap).toBeGreaterThan(0);
+	expect(overlap).toBeLessThan(MAX_TOKENS_PER_CHUNK);
+});
+
 // The paragraph opening the second piece has to appear in the first as well, or nothing was
 // repeated and calculateOverlap is wired up but doing nothing.
 test("splitAtSemanticBoundaries repeats a whole paragraph across a cut", () => {
@@ -301,6 +325,42 @@ test("a bundled chunk keeps the short message's identity, not the predecessor's"
 	expect(chunk.contentHash).toBe(SHORT.contentHash);
 	expect(chunk.chatId).toBe(SHORT.chatId);
 	expect(chunk.timestamp).toBe(SHORT.timestamp);
+});
+
+// The budget is a cap, so text sitting exactly on it does not need splitting — the same
+// convention splitAtSemanticBoundaries follows.
+test("needsChunking is true only for text over the budget", () => {
+	const exact = "a".repeat(MAX_TOKENS_PER_CHUNK * 4);
+
+	expect(needsChunking(message(MEDIUM_TEXT))).toBe(false);
+	expect(needsChunking(message(exact))).toBe(false);
+	expect(needsChunking(message(LONG_TEXT))).toBe(true);
+});
+
+// The anchor exists to give a subject to a chunk that has none, so both halves have to survive
+// and the context has to lead.
+test("prependContextAnchor keeps the chunk text behind the context", () => {
+	const anchored = prependContextAnchor(
+		"They all live in dom-reader.",
+		"Which file holds the selectors?",
+	);
+
+	expect(anchored).toContain("They all live in dom-reader.");
+	expect(anchored.indexOf("Which file holds the selectors?")).toBeLessThan(
+		anchored.indexOf("They all live in dom-reader."),
+	);
+});
+
+// ASSUMPTION: "cut to a single sentence" means the first one. A long context would otherwise
+// crowd out the chunk it introduces.
+test("prependContextAnchor uses only the first sentence of the context", () => {
+	const anchored = prependContextAnchor(
+		"They all live in dom-reader.",
+		"Which file holds the selectors? I looked in content. Also check background.",
+	);
+
+	expect(anchored).not.toContain("I looked in content");
+	expect(anchored).not.toContain("Also check background");
 });
 
 // A bundle is the only chunk its message produces, so there is nothing to number.
