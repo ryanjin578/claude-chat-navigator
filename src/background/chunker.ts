@@ -1,10 +1,15 @@
-import { CHUNK_OVERLAP_RATIO, MAX_TOKENS_PER_CHUNK } from "../shared/constants";
+import {
+	CHUNK_OVERLAP_RATIO,
+	MAX_TOKENS_PER_CHUNK,
+	SHORT_MESSAGE_THRESHOLD,
+} from "../shared/constants";
 import type { Message, MessageChunk } from "../shared/types";
 
 // Turns a message into the units that actually get embedded. Everything downstream — the
 // batcher, the vectors, the records in IndexedDB — counts chunks, never messages.
 
 const CHARS_PER_TOKEN = 4;
+const BLANK_LINE = "\n\n";
 
 // Approximate token count for a string, from its length in characters — roughly four per token.
 // Callers only ever compare it against a budget (MAX_TOKENS_PER_CHUNK, the batcher's per-request
@@ -21,11 +26,11 @@ export function findParagraphBoundaries(text: string): number[] {
 	let nextIndex: number = 0;
 
 	while (true) {
-		const index = text.indexOf("\n\n", nextIndex);
+		const index = text.indexOf(BLANK_LINE, nextIndex);
 
 		if (index === -1) break;
 
-		nextIndex = index + 2;
+		nextIndex = index + BLANK_LINE.length;
 		paragraphBoundaries.push(nextIndex);
 	}
 
@@ -160,13 +165,12 @@ export function bundleShortMessage(
 	message: Message,
 	predecessor: Message,
 ): MessageChunk {
-	const separator = "\n\n";
 	const room =
 		MAX_TOKENS_PER_CHUNK * CHARS_PER_TOKEN -
 		message.text.length -
-		separator.length;
+		BLANK_LINE.length;
 
-	const bundledText = `${predecessor.text.slice(-room)}${separator}${message.text}`;
+	const bundledText = `${predecessor.text.slice(-room)}${BLANK_LINE}${message.text}`;
 
 	return {
 		messageId: message.id,
@@ -183,7 +187,7 @@ export function bundleShortMessage(
 // True when the message's text is over MAX_TOKENS_PER_CHUNK, which is chunkMessage's signal to
 // split it. Assumes cleanText has run — filler counted here would split a message that fits.
 export function needsChunking(message: Message): boolean {
-	throw new Error("not implemented");
+	return estimateTokenCount(message.text) > MAX_TOKENS_PER_CHUNK;
 }
 
 // Returns chunkText behind a "User asked <context>. Claude responded:" prefix. Chunk 3 of an
@@ -193,7 +197,13 @@ export function prependContextAnchor(
 	chunkText: string,
 	context: string,
 ): string {
-	throw new Error("not implemented");
+	if (context === "") return chunkText;
+
+	const firstSentenceOfContext = context
+		.slice(0, findSentenceBoundaries(context)[0])
+		.trim();
+
+	return `User asked ${firstSentenceOfContext} Claude responded:${BLANK_LINE}${chunkText}`;
 }
 
 // The entry point: one message in, the chunks that get embedded out, chunkIndex counting from 0
@@ -204,7 +214,51 @@ export function chunkMessage(
 	message: Message,
 	predecessor: Message | null,
 ): MessageChunk[] {
-	throw new Error("not implemented");
+	const chunkedMessage: MessageChunk[] = [];
+
+	if (estimateTokenCount(message.text) <= SHORT_MESSAGE_THRESHOLD) {
+		if (predecessor !== null) {
+			return [bundleShortMessage(message, predecessor)];
+		}
+	}
+
+	if (needsChunking(message)) {
+		const context =
+			message.role === "assistant" && predecessor !== null
+				? predecessor.text
+				: "";
+
+		for (const [i, text] of splitAtSemanticBoundaries(
+			message.text,
+			MAX_TOKENS_PER_CHUNK,
+		).entries()) {
+			chunkedMessage.push({
+				messageId: message.id,
+				chatId: message.chatId,
+				chunkIndex: i,
+				text: prependContextAnchor(text, context),
+				role: message.role,
+				timestamp: message.timestamp,
+				position: message.position,
+				contentHash: message.contentHash,
+			});
+		}
+	} else {
+		return [
+			{
+				messageId: message.id,
+				chatId: message.chatId,
+				chunkIndex: 0,
+				text: message.text,
+				role: message.role,
+				timestamp: message.timestamp,
+				position: message.position,
+				contentHash: message.contentHash,
+			},
+		];
+	}
+
+	return chunkedMessage;
 }
 
 // commit

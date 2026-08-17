@@ -363,6 +363,27 @@ test("prependContextAnchor uses only the first sentence of the context", () => {
 	expect(anchored).not.toContain("Also check background");
 });
 
+// findSentenceBoundaries returns nothing without a . ? or ! followed by whitespace, so the whole
+// context is the first sentence. That case is silent today — it works because slice reads the
+// missing offset as "to the end of the string".
+test("prependContextAnchor uses the whole context when it has no sentence end", () => {
+	const anchored = prependContextAnchor(
+		"They all live in dom-reader.",
+		"which file holds the selectors",
+	);
+
+	expect(anchored).toContain("which file holds the selectors");
+	expect(anchored).toContain("They all live in dom-reader.");
+});
+
+// A long first message and a long user message both arrive with nothing to borrow. Without this
+// guard the index fills with chunks introduced by "User asked  Claude responded:".
+test("prependContextAnchor returns the chunk unchanged when there is no context", () => {
+	expect(prependContextAnchor("They all live in dom-reader.", "")).toBe(
+		"They all live in dom-reader.",
+	);
+});
+
 // A bundle is the only chunk its message produces, so there is nothing to number.
 test("a bundled chunk is chunk 0", () => {
 	expect(bundleShortMessage(SHORT, PREDECESSOR).chunkIndex).toBe(0);
@@ -407,4 +428,49 @@ test("a bundled chunk keeps the short message's text whole", () => {
 	const chunk = bundleShortMessage(SHORT, message(LONG_TEXT, { id: "msg-1" }));
 
 	expect(chunk.text).toContain(SHORT.text);
+});
+
+// Bundling is chosen by length, not by whether a predecessor happens to exist. Every other
+// chunkMessage test passes a predecessor only alongside a short message, so an implementation
+// that bundles whenever predecessor is non-null goes green while mangling every long answer.
+test("chunkMessage splits a long message that has a predecessor", () => {
+	expect(chunkMessage(message(LONG_TEXT), PREDECESSOR).length).toBeGreaterThan(
+		1,
+	);
+});
+
+// Nothing else asserts the anchor reaches a chunk, so prependContextAnchor could go uncalled and
+// the suite would not notice. Chunk 0 is included deliberately: one message's chunks all carry
+// the same prefix, so none of them competes in a search from a differently shaped string.
+test("chunkMessage anchors every chunk of a long assistant message", () => {
+	const chunks = chunkMessage(message(LONG_TEXT), PREDECESSOR);
+
+	for (const chunk of chunks) {
+		expect(
+			chunk.text.startsWith("User asked Which file holds the selectors?"),
+		).toBe(true);
+	}
+});
+
+// "Claude responded:" in front of the user's own words is backwards, and a long user message is
+// a pasted stack trace that gains nothing from an anchor anyway.
+test("chunkMessage does not anchor a long user message", () => {
+	const chunks = chunkMessage(
+		message(LONG_TEXT, { role: "user" }),
+		PREDECESSOR,
+	);
+
+	expect(chunks.length).toBeGreaterThan(1);
+	for (const chunk of chunks) {
+		expect(chunk.text).not.toContain("Claude responded:");
+	}
+});
+
+// The most common message in a chat: past the bundling threshold, inside the chunking budget. It
+// is the one path that must hand the text through untouched, and toMatchObject skips text.
+test("chunkMessage leaves a mid-length message's text untouched", () => {
+	const chunks = chunkMessage(message(MEDIUM_TEXT), PREDECESSOR);
+
+	expect(chunks).toHaveLength(1);
+	expect(chunks[0]?.text).toBe(MEDIUM_TEXT);
 });
