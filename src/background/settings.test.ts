@@ -1,0 +1,135 @@
+import { beforeEach, expect, test } from "vitest";
+import {
+	clearAllSettings,
+	getApiKey,
+	getDefaultSettings,
+	getSettings,
+	isFirstRun,
+	markFirstRunComplete,
+	setApiKey,
+	updateSetting,
+} from "./settings";
+
+// chrome.storage.local does not exist in Node, so the tests supply one: a Map behind the four
+// methods settings.ts uses. Only `local` is defined — a module that reached for `chrome.storage.sync`
+// would throw here rather than pass quietly.
+function installStorageFake(): Map<string, unknown> {
+	const stored = new Map<string, unknown>();
+
+	const local = {
+		async get(
+			keys?: string | string[] | null,
+		): Promise<Record<string, unknown>> {
+			const wanted =
+				keys === undefined || keys === null
+					? [...stored.keys()]
+					: typeof keys === "string"
+						? [keys]
+						: keys;
+
+			const found: Record<string, unknown> = {};
+			for (const key of wanted) {
+				if (stored.has(key)) found[key] = stored.get(key);
+			}
+			return found;
+		},
+		async set(items: Record<string, unknown>): Promise<void> {
+			for (const [key, value] of Object.entries(items)) stored.set(key, value);
+		},
+		async remove(keys: string | string[]): Promise<void> {
+			for (const key of typeof keys === "string" ? [keys] : keys) {
+				stored.delete(key);
+			}
+		},
+		async clear(): Promise<void> {
+			stored.clear();
+		},
+	};
+
+	(globalThis as { chrome?: unknown }).chrome = { storage: { local } };
+
+	return stored;
+}
+
+let stored: Map<string, unknown>;
+
+beforeEach(() => {
+	stored = installStorageFake();
+});
+
+const API_KEY = "pa-not-a-real-key-0000000000";
+
+test("getSettings on empty storage returns the defaults", async () => {
+	expect(await getSettings()).toEqual(getDefaultSettings());
+});
+
+// One test per field of Settings. `enabled` is the only one today; a new field needs its own.
+test("updateSetting round-trips enabled", async () => {
+	const flipped = !getDefaultSettings().enabled;
+
+	await updateSetting("enabled", flipped);
+
+	expect((await getSettings()).enabled).toBe(flipped);
+});
+
+// A blob written by an older version can be missing fields or hold the wrong type. Storage is a
+// trust boundary: the bad field falls back, it does not become the live setting.
+test("getSettings falls back per field when the stored blob is not a valid Settings", async () => {
+	stored.set("settings", { enabled: "yes" });
+
+	expect(await getSettings()).toEqual(getDefaultSettings());
+});
+
+test("getApiKey returns null when no key has been set", async () => {
+	expect(await getApiKey()).toBeNull();
+});
+
+test("getApiKey returns the key exactly as it was written", async () => {
+	await setApiKey(API_KEY);
+
+	expect(await getApiKey()).toBe(API_KEY);
+});
+
+test("setApiKey rejects a key that is empty once trimmed", async () => {
+	await expect(setApiKey("   ")).rejects.toThrow();
+	expect(await getApiKey()).toBeNull();
+});
+
+// The key is not a Settings field, and getSettings' result reaches the options page and the
+// analytics dashboard. It must not carry the key along with it.
+test("getSettings never exposes the API key", async () => {
+	await setApiKey(API_KEY);
+
+	expect(JSON.stringify(await getSettings())).not.toContain(API_KEY);
+});
+
+test("clearAllSettings restores the defaults", async () => {
+	await updateSetting("enabled", !getDefaultSettings().enabled);
+	await clearAllSettings();
+
+	expect(await getSettings()).toEqual(getDefaultSettings());
+});
+
+// resetEverything is the only path that erases the key, and this is the half that does it. If
+// clearAllSettings left the key behind, a factory reset would silently keep it.
+test("clearAllSettings erases the API key", async () => {
+	await setApiKey(API_KEY);
+	await clearAllSettings();
+
+	expect(await getApiKey()).toBeNull();
+});
+
+test("isFirstRun is true before onboarding and false after", async () => {
+	expect(await isFirstRun()).toBe(true);
+
+	await markFirstRunComplete();
+
+	expect(await isFirstRun()).toBe(false);
+});
+
+test("clearAllSettings resets the first-run flag", async () => {
+	await markFirstRunComplete();
+	await clearAllSettings();
+
+	expect(await isFirstRun()).toBe(true);
+});
