@@ -88,7 +88,7 @@ Three execution contexts communicate via `chrome.runtime.sendMessage`:
 ## Code Style (anti-slop)
 
 Avoid:
-- Over-commenting (comments restating code). Comments explain *why*, never *what*. Any comment present must be accurate. Default to no comment.
+- Over-commenting (inline comments narrating code that already reads as code). Any comment present must be accurate. Default to no inline comment — see **Comments** below for the function header, which is the exception and follows a different rule.
 - Premature abstraction / over-engineering (no interfaces/factories/helper layers for single-use; no building for imagined scale).
 - Verbose defensive code (no checks for conditions that can't happen; no validating already-typed core inputs — see boundary rule above). Exception: index-bounds narrowing under `noUncheckedIndexedAccess` is not slop — see the TypeScript rule.
 - Leftover debug/dead code (no stray `console.log`, commented-out blocks, unreached paths).
@@ -96,6 +96,8 @@ Avoid:
 - Catch-all modules (`utils.ts`/`helpers.ts`) and barrel files (`index.ts` re-exporting). Import the specific source file directly.
 
 Before proposing code, run a self-critical pass: is this the simplest thing that solves the actual problem? Lean readable over clever — v1 scale is small (one chat, hundreds of chunks); the dominant cost is network, not local CPU. (But pick O(n) over O(n²) when both are equally clear.)
+
+**Comments:** The comment above a function gives **what** it does and **why** it exists — never *how*. Soft cap ~3 lines; one line is usually too few. The test: could the developer implement the function from that comment alone, with no other context? That is what the comment is for — the developer writes all HAND code against AI-written typed shells, so the header is the spec, not decoration. Lead with the contract (input to output, what it returns), then the part of the why the finished code cannot show. Drop mechanics: no regex shapes, no loop structure, no data layout. *Exception — unreadable notation:* a one-line translation beside a regex, a bit mask, or dense index math is decoding, not restating (`/[ \t ]+/g` contains a literal invisible space). Those are wanted, not over-commenting.
 
 **Duplication:** Check before creating — if a concern already has a home, use or extend it; never fork a parallel `…V2`. (If extending would break other callers, STOP and ask.) Separately, for *incidental* look-alike code in distinct concerns, use rule-of-three: don't extract a shared helper until the same logic appears a third time. Single-home modules (`shared/hash.ts`, `shared/timing.ts`) are canonical — duplicating their logic even once is a regression.
 
