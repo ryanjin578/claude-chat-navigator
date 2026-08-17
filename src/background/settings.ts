@@ -84,10 +84,14 @@ export async function clearAllSettings(): Promise<void> {
 // True until markFirstRunComplete has run. Decides whether an install opens the onboarding wizard,
 // so it must read false only after the flag is actually written, never on a storage failure.
 export async function isFirstRun(): Promise<boolean> {
-	throw new Error("not implemented");
+	const stored = (await chrome.storage.local.get(FIRST_RUN_STORAGE_KEY))[
+		FIRST_RUN_STORAGE_KEY
+	];
+
+	return stored !== true;
 }
 
 // Records that onboarding has been seen, so the wizard does not reappear on the next startup.
 export async function markFirstRunComplete(): Promise<void> {
-	throw new Error("not implemented");
+	await chrome.storage.local.set({ [FIRST_RUN_STORAGE_KEY]: true });
 }

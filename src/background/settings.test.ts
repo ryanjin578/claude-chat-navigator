@@ -168,6 +168,17 @@ test("isFirstRun is true before onboarding and false after", async () => {
 	expect(await isFirstRun()).toBe(false);
 });
 
+// The header contract: false only from a flag that was actually written. Anything else in that
+// slot means onboarding never ran, and treating it as "done" strands the user with no key and no
+// wizard — the one failure here with no way back.
+test("isFirstRun stays true when the stored flag is not exactly true", async () => {
+	stored.set("firstRunComplete", "true");
+	expect(await isFirstRun()).toBe(true);
+
+	stored.set("firstRunComplete", 1);
+	expect(await isFirstRun()).toBe(true);
+});
+
 test("clearAllSettings resets the first-run flag", async () => {
 	await markFirstRunComplete();
 	await clearAllSettings();
