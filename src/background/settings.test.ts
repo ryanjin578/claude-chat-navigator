@@ -1,4 +1,5 @@
 import { beforeEach, expect, test } from "vitest";
+import { ApiKeyError } from "../shared/errors";
 import {
 	clearAllSettings,
 	getApiKey,
@@ -109,9 +110,19 @@ test("getApiKey returns the key exactly as it was written", async () => {
 	expect(await getApiKey()).toBe(API_KEY);
 });
 
+// ApiKeyError specifically, not any throw — options and onboarding branch on the error class to
+// tell "you pasted nothing" apart from a storage failure.
 test("setApiKey rejects a key that is empty once trimmed", async () => {
-	await expect(setApiKey("   ")).rejects.toThrow();
+	await expect(setApiKey("   ")).rejects.toThrow(ApiKeyError);
 	expect(await getApiKey()).toBeNull();
+});
+
+// A key pasted from the Voyage dashboard usually arrives with whitespace attached. Storing it
+// unclean puts the whitespace straight into the Authorization header.
+test("setApiKey stores the key with surrounding whitespace removed", async () => {
+	await setApiKey(`  ${API_KEY}\n`);
+
+	expect(await getApiKey()).toBe(API_KEY);
 });
 
 // The key is not a Settings field, and getSettings' result reaches the options page and the

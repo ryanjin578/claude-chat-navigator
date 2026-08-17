@@ -1,3 +1,4 @@
+import { ApiKeyError } from "../shared/errors";
 import type { Settings } from "../shared/types";
 
 // SECURITY: the single door to chrome.storage.local. Options, onboarding, and voyage-client all
@@ -65,10 +66,12 @@ export async function getApiKey(): Promise<string | null> {
 // guard only: whether the key actually works is voyage-client.validateApiKey's answer, which the
 // caller (options, onboarding) gets before calling here. Never log the argument.
 export async function setApiKey(key: string): Promise<void> {
-	throw new Error("not implemented");
-}
+	const trimmed = key.trim();
 
-// commit
+	if (trimmed === "") throw new ApiKeyError("API key is empty");
+
+	await chrome.storage.local.set({ [API_KEY_STORAGE_KEY]: trimmed });
+}
 
 // SECURITY: erases the API key along with everything else.
 // Wipes every key this module owns — settings, the first-run flag, and the API key — so the next
