@@ -142,5 +142,5 @@ export function estimateRecordSize(record: EmbeddingRecord): number {
 // on their own — reshaping or discarding rows that an older version wrote. At DB_VERSION 1 there is
 // no earlier version to come from, so this returns immediately; each future bump adds one step.
 export async function runMigrations(currentVersion: number): Promise<void> {
-	throw new Error("not implemented");
+	return;
 }
