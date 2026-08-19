@@ -4,11 +4,7 @@ import {
 	VOYAGE_MODEL,
 	VOYAGE_RERANK_MODEL,
 } from "../shared/constants";
-import type {
-	RerankResult,
-	VoyageEmbeddingResponse,
-	VoyageRerankResponse,
-} from "../shared/types";
+import type { RerankResult, VoyageRerankResponse } from "../shared/types";
 
 // Every Voyage AI call the extension makes — embeddings, reranking, key validation — goes through
 // this file, so a provider swap or a wire-shape fix is a single-file edit.
@@ -16,10 +12,9 @@ import type {
 // key exists here only as an argument on its way into an Authorization header. It is never logged,
 // never placed in a payload or URL, and never stored — settings.ts owns storage.
 
-// Status codes become typed errors before anything else looks at them: 401/403 -> ApiKeyError,
-// 429 -> RateLimitError carrying the response's Retry-After, 5xx and a connection that never
-// landed -> NetworkError, 400 and every other 4xx -> EmbeddingError. shouldRetry then reads the
-// class, never the status, which is what keeps the retry rule in one place.
+// A failed call reaches the rest of the extension only as one of the typed errors in
+// shared/errors: postToVoyage owns the status mapping, shouldRetry reads the class rather than
+// the status, and retryWithBackoff acts on it — the retry rule lives in one place.
 
 const EMBEDDINGS_PATH = "/embeddings";
 const RERANK_PATH = "/rerank";
@@ -63,22 +58,21 @@ export function buildRerankPayload(
 
 // commit
 
-// Turns an embeddings body into vectors ordered the way the caller sent its texts, keyed off the
-// response's index field rather than arrival order. Throws EmbeddingError if a vector is not
-// EMBEDDING_DIM long: that means the request and the storage schema disagree about the Matryoshka
-// dimension, which is a bug to surface, not a value to store.
-export function parseEmbeddingResponse(
-	response: VoyageEmbeddingResponse,
-): Float32Array[] {
+// The trust boundary for the embeddings wire (ratified 2026-08-19): takes the parsed JSON as
+// unknown, validates the documented shape, and returns vectors ordered the way the caller sent its
+// texts, keyed off the response's index field rather than arrival order. Throws EmbeddingError on
+// a malformed body or a vector that is not EMBEDDING_DIM long — either means the Voyage contract
+// and this extension disagree, which is a bug to surface, not a value to store.
+export function parseEmbeddingResponse(response: unknown): Float32Array[] {
 	throw new Error("not implemented");
 }
 
-// Narrows a rerank body to {index, score} pairs, where index points into the candidate array that
-// was sent and score is the wire's relevance_score. Voyage returns them sorted by relevance, so
-// array order is rank order and nothing downstream re-sorts.
-export function parseRerankResponse(
-	response: VoyageRerankResponse,
-): RerankResult[] {
+// The trust boundary for the rerank wire (ratified 2026-08-19): takes the parsed JSON as unknown,
+// validates it, and narrows to {index, score} pairs, where index points into the candidate array
+// that was sent and score is the wire's relevance_score. Throws EmbeddingError on a malformed
+// body. Voyage returns results sorted by relevance, so array order is rank order and nothing
+// downstream re-sorts.
+export function parseRerankResponse(response: unknown): RerankResult[] {
 	throw new Error("not implemented");
 }
 
@@ -112,10 +106,9 @@ export function shouldRetry(error: Error): boolean {
 
 // SECURITY: the one place a failed Voyage call is written down. Logs the error's name and the
 // status through logger.log and nothing else — a raw network error can carry the Authorization
-// header or the request body, so the error object itself never reaches a console.
-// ASSUMPTION: STRUCTURE.md describes this as "decides whether to retry or surface", which predates
-// shouldRetry owning that decision and retryWithBackoff acting on it. Read here as the logging half
-// only, which is also all the void return allows. Confirm before implementing.
+// header or the request body, so the error object itself never reaches a console. (Ratified
+// 2026-08-19: this is the logging half only; the retry decision belongs to shouldRetry, and a
+// void return could not carry one anyway.)
 export function handleApiError(error: Error): void {
 	throw new Error("not implemented");
 }
@@ -134,6 +127,22 @@ export function calculateBackoffMs(attempt: number): number {
 // terminal error is rethrown on the spot and a spent budget rethrows the last one, so this never
 // loops unbounded and never swallows — the caller's boundary still sees every failure.
 export async function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// SECURITY: the only fetch in the extension, and the only place the key meets the wire — every
+// public call goes through here (ratified 2026-08-19). Posts one JSON payload to
+// VOYAGE_API_URL + path with buildRequestHeaders(key), returning the response body parsed but
+// unvalidated — the caller's parser is the shape check. A failure leaves here only as a typed
+// error: 401/403 -> ApiKeyError, 429 -> RateLimitError carrying Retry-After as ms, 5xx and a
+// fetch that never lands -> NetworkError, every other non-2xx -> EmbeddingError.
+async function postToVoyage(
+	path: string,
+	payload: object,
+	key: string,
+): Promise<unknown> {
 	throw new Error("not implemented");
 }
 

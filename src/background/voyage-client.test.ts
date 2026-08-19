@@ -274,6 +274,29 @@ test("parseRerankResponse maps relevance_score to score and keeps the wire's ran
 	]);
 });
 
+// The wire is a trust boundary: fetch hands back unknown, and the parser is the one shape check.
+// Typing the body at the annotation would be the disguised hatch the project bans.
+test("parseEmbeddingResponse throws EmbeddingError on a body that is not the documented shape", () => {
+	expect(() =>
+		parseEmbeddingResponse({ object: "list", data: "nope" }),
+	).toThrow(EmbeddingError);
+});
+
+test("parseEmbeddingResponse throws EmbeddingError when a vector is the wrong length", () => {
+	const wrongDimension: VoyageEmbeddingResponse = {
+		object: "list",
+		data: [{ embedding: [0.1, 0.2, 0.3], index: 0 }],
+		model: VOYAGE_MODEL,
+		usage: { total_tokens: 8 },
+	};
+
+	expect(() => parseEmbeddingResponse(wrongDimension)).toThrow(EmbeddingError);
+});
+
+test("parseRerankResponse throws EmbeddingError on a body that is not the documented shape", () => {
+	expect(() => parseRerankResponse({ results: 7 })).toThrow(EmbeddingError);
+});
+
 test("isUnauthorized covers 401 and 403 only", () => {
 	expect(isUnauthorized(401)).toBe(true);
 	expect(isUnauthorized(403)).toBe(true);
