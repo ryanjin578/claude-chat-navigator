@@ -107,3 +107,59 @@ export function pruneOldEvents(): void {
 export function getRecentEvents(): AnalyticsEvent[] {
 	return [...events];
 }
+
+// Mean Reciprocal Rank over the buffered searches: each search scores 1/(rank+1) of the best result
+// its user clicked, or 0 when nobody clicked, averaged over every search. The one number for "are
+// the good results at the top" — 1.0 means the first result was always the one opened, 0.5 the
+// second. Returns 0 for an empty buffer, which is also what "searched but never clicked" scores, so
+// the dashboard needs the search count beside it to tell those two apart.
+export function computeMRR(): number {
+	const bestClickedRank = new Map<string, number>();
+
+	for (const event of events) {
+		if (event.type !== "click") continue;
+
+		const best = bestClickedRank.get(event.queryHash);
+
+		if (best === undefined || event.position < best) {
+			bestClickedRank.set(event.queryHash, event.position);
+		}
+	}
+
+	let searchCount = 0;
+	let reciprocalRankTotal = 0;
+
+	for (const event of events) {
+		if (event.type !== "search") continue;
+
+		searchCount++;
+
+		const rank = bestClickedRank.get(event.queryHash);
+
+		if (rank !== undefined) reciprocalRankTotal += 1 / (rank + 1);
+	}
+
+	return searchCount === 0 ? 0 : reciprocalRankTotal / searchCount;
+}
+
+// The dashboard's summary line: how many searches ran, how often one led to a click, and the MRR
+// across the same buffer. Everything finer-grained than this the dashboard reads from
+// getRecentEvents, so this stays the three numbers that answer "is it working".
+export function aggregateMetrics(): object {
+	const searches = events.filter((event) => event.type === "search");
+	const clickedQueries = new Set(
+		events
+			.filter((event) => event.type === "click")
+			.map((event) => event.queryHash),
+	);
+	const searchesWithClick = searches.filter((search) =>
+		clickedQueries.has(search.queryHash),
+	).length;
+
+	return {
+		searchCount: searches.length,
+		clickThroughRate:
+			searches.length === 0 ? 0 : searchesWithClick / searches.length,
+		mrr: computeMRR(),
+	};
+}

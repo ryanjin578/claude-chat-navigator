@@ -140,3 +140,67 @@ test("pruning drops the oldest events and keeps the newest", () => {
 	expect(hashes).not.toContain("hash-0");
 	expect(hashes).toContain(`hash-${ANALYTICS_MAX_EVENTS}`);
 });
+
+test("computeMRR is 0 before anything has been searched", () => {
+	expect(analytics.computeMRR()).toBe(0);
+});
+
+test("a click on the top result scores a full 1", () => {
+	analytics.recordSearch("hash-1", 5);
+	analytics.recordClick("hash-1", 0);
+
+	expect(analytics.computeMRR()).toBe(1);
+});
+
+// The reciprocal is what makes rank 2 worth half of rank 1 rather than a linear step down.
+test("a click on the second result scores a half", () => {
+	analytics.recordSearch("hash-1", 5);
+	analytics.recordClick("hash-1", 1);
+
+	expect(analytics.computeMRR()).toBe(0.5);
+});
+
+test("a search nobody clicked scores 0 and still counts in the average", () => {
+	analytics.recordSearch("hash-1", 5);
+	analytics.recordClick("hash-1", 0);
+	analytics.recordSearch("hash-2", 5);
+
+	expect(analytics.computeMRR()).toBe(0.5);
+});
+
+// Two clicks on one search means the user found the good result at the better of the two ranks.
+test("computeMRR takes the best rank when a search was clicked more than once", () => {
+	analytics.recordSearch("hash-1", 5);
+	analytics.recordClick("hash-1", 3);
+	analytics.recordClick("hash-1", 1);
+
+	expect(analytics.computeMRR()).toBe(0.5);
+});
+
+test("clicks are attributed to their own query, not a neighbouring one", () => {
+	analytics.recordSearch("hash-1", 5);
+	analytics.recordSearch("hash-2", 5);
+	analytics.recordClick("hash-2", 0);
+
+	expect(analytics.computeMRR()).toBe(0.5);
+});
+
+test("aggregateMetrics reports the search count, click-through rate, and MRR", () => {
+	analytics.recordSearch("hash-1", 5);
+	analytics.recordClick("hash-1", 1);
+	analytics.recordSearch("hash-2", 5);
+
+	expect(analytics.aggregateMetrics()).toEqual({
+		searchCount: 2,
+		clickThroughRate: 0.5,
+		mrr: 0.25,
+	});
+});
+
+test("aggregateMetrics reports zeroes rather than NaN on an empty buffer", () => {
+	expect(analytics.aggregateMetrics()).toEqual({
+		searchCount: 0,
+		clickThroughRate: 0,
+		mrr: 0,
+	});
+});
