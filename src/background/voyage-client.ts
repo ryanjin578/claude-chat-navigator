@@ -133,7 +133,7 @@ export function calculateBackoffMs(attempt: number): number {
 // the error's own retryAfterMs when a 429 supplied one, otherwise calculateBackoffMs(attempt). A
 // terminal error is rethrown on the spot and a spent budget rethrows the last one, so this never
 // loops unbounded and never swallows — the caller's boundary still sees every failure.
-export function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
+export async function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
 	throw new Error("not implemented");
 }
 
@@ -143,14 +143,14 @@ export function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
 // order the texts were given. The asymmetry is load-bearing: Voyage instructs the model differently
 // for documents than for queries, and the wrong type degrades every later search silently instead
 // of failing. Throws ApiKeyError when no key is stored; the caller batches within the API caps.
-export function embedDocuments(texts: string[]): Promise<Float32Array[]> {
+export async function embedDocuments(texts: string[]): Promise<Float32Array[]> {
 	throw new Error("not implemented");
 }
 
 // Embeds one search query with input_type "query" — the other half of the asymmetry, and the only
 // embedding call a search makes. Throws ApiKeyError when no key is stored. The query cache sits in
 // front of this function rather than inside it, so every call that reaches here is a paid request.
-export function embedQuery(text: string): Promise<Float32Array> {
+export async function embedQuery(text: string): Promise<Float32Array> {
 	throw new Error("not implemented");
 }
 
@@ -160,7 +160,7 @@ export function embedQuery(text: string): Promise<Float32Array> {
 // lever over raw cosine, and the reason a lite embedder suffices. Returns the wire body as-is; the
 // caller narrows it through parseRerankResponse. It cannot recover recall, since it only ever sees
 // what the similarity stage already surfaced.
-export function rerank(
+export async function rerank(
 	query: string,
 	candidates: string[],
 ): Promise<VoyageRerankResponse> {
@@ -175,6 +175,6 @@ export function rerank(
 // The single source of truth both onboarding and options call, so neither grows its own test call.
 // Not retried, and a network failure throws rather than returning false — that is "unknown", not
 // "bad key", and telling users their working key is invalid is the worse answer.
-export function validateApiKey(key: string): Promise<boolean> {
+export async function validateApiKey(key: string): Promise<boolean> {
 	throw new Error("not implemented");
 }
