@@ -85,7 +85,12 @@ export async function isMessageIndexed(
 // The chat's metadata row, created with lastIndexedAt 0 if this is the first time the chat is seen.
 // Always returns a row so callers never branch on absence.
 export async function getOrCreateChat(chatId: string): Promise<ChatMetadata> {
-	throw new Error("not implemented");
+	const lastIndexed = (await db.chats.get(chatId))?.lastIndexedAt;
+
+	return {
+		chatId,
+		lastIndexedAt: typeof lastIndexed === "number" ? lastIndexed : 0,
+	};
 }
 
 // Stamps when a chat finished indexing, creating the row if needed. Read back to decide whether a
@@ -94,10 +99,8 @@ export async function markChatIndexed(
 	chatId: string,
 	timestamp: number,
 ): Promise<void> {
-	throw new Error("not implemented");
+	await db.chats.put({ chatId, lastIndexedAt: timestamp });
 }
-
-// commit
 
 // Empties both stores. This is the options page's clearIndex — it destroys embeddings only, and
 // must leave chrome.storage.local alone so the API key and settings survive.

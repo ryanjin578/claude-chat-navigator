@@ -250,6 +250,27 @@ test("markChatIndexed is readable through getOrCreateChat", async () => {
 	);
 });
 
+// Every re-index after the first stamps a chat that already has a row, so the write has to
+// replace rather than insert. An implementation using add satisfies the test above and then
+// throws on the second pass of any chat the user reopens.
+test("markChatIndexed overwrites an existing timestamp", async () => {
+	await markChatIndexed("chat-1", 1_700_000_000_000);
+	await markChatIndexed("chat-1", 1_800_000_000_000);
+
+	expect((await getOrCreateChat("chat-1")).lastIndexedAt).toBe(
+		1_800_000_000_000,
+	);
+});
+
+// IndexedDB hands back whatever an older version wrote, and Dexie's types vouch for none of it.
+// A non-number reaching a caller's freshness comparison makes it false forever, so the chat never
+// re-indexes and nothing reports a fault.
+test("getOrCreateChat falls back to 0 when the stored timestamp is not a number", async () => {
+	await markChatIndexed("chat-1", "yes" as unknown as number);
+
+	expect((await getOrCreateChat("chat-1")).lastIndexedAt).toBe(0);
+});
+
 test("clearAll empties the embeddings and the chat metadata", async () => {
 	await storeEmbeddings([record()]);
 	await markChatIndexed("chat-1", 1_700_000_000_000);
