@@ -1,0 +1,508 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+	EMBEDDING_DIM,
+	VOYAGE_MODEL,
+	VOYAGE_RERANK_MODEL,
+} from "../shared/constants";
+import {
+	ApiKeyError,
+	EmbeddingError,
+	NetworkError,
+	RateLimitError,
+} from "../shared/errors";
+import { formatLogEntry, scrubSensitiveData } from "../shared/logger";
+import type {
+	VoyageEmbeddingResponse,
+	VoyageRerankResponse,
+} from "../shared/types";
+import { setApiKey } from "./settings";
+import {
+	buildEmbeddingPayload,
+	buildRequestHeaders,
+	buildRerankPayload,
+	calculateBackoffMs,
+	embedDocuments,
+	embedQuery,
+	isRateLimited,
+	isServerError,
+	isUnauthorized,
+	parseEmbeddingResponse,
+	parseRerankResponse,
+	rerank,
+	retryWithBackoff,
+	shouldRetry,
+	validateApiKey,
+} from "./voyage-client";
+
+// Nothing here reaches the real API: every test drives a queued fetch fake. A live call would cost
+// money, spend the free tier's 3 RPM, and make the suite depend on Voyage being up.
+
+const API_KEY = "pa-not-a-real-key-0000000000";
+
+// The second copy of settings.test.ts's chrome.storage fake, and deliberately so — rule of three
+// says it moves to a shared fixture on the third module that needs it, not this one.
+function installStorageFake(): Map<string, unknown> {
+	const stored = new Map<string, unknown>();
+
+	const local = {
+		async get(
+			keys?: string | string[] | null,
+		): Promise<Record<string, unknown>> {
+			const wanted =
+				keys === undefined || keys === null
+					? [...stored.keys()]
+					: typeof keys === "string"
+						? [keys]
+						: keys;
+
+			const found: Record<string, unknown> = {};
+			for (const key of wanted) {
+				if (stored.has(key)) found[key] = stored.get(key);
+			}
+			return found;
+		},
+		async set(items: Record<string, unknown>): Promise<void> {
+			for (const [key, value] of Object.entries(items)) stored.set(key, value);
+		},
+		async remove(keys: string | string[]): Promise<void> {
+			for (const key of typeof keys === "string" ? [keys] : keys) {
+				stored.delete(key);
+			}
+		},
+		async clear(): Promise<void> {
+			stored.clear();
+		},
+	};
+
+	(globalThis as { chrome?: unknown }).chrome = { storage: { local } };
+
+	return stored;
+}
+
+type QueuedResponse = {
+	status: number;
+	body: unknown;
+	headers?: Record<string, string>;
+};
+
+type FetchCall = { url: string; init: RequestInit };
+
+const realFetch = globalThis.fetch;
+
+// Replaces fetch with a queue: call N gets response N, and the returned array records what was
+// actually sent. Running past the queue throws rather than replaying the last response, so a test
+// that expects one request notices when the code makes two.
+function installFetchFake(queued: QueuedResponse[]): FetchCall[] {
+	const calls: FetchCall[] = [];
+
+	const fakeFetch: typeof fetch = async (input, init) => {
+		const next = queued[calls.length];
+		calls.push({ url: String(input), init: init ?? {} });
+
+		if (next === undefined) {
+			throw new Error(
+				`fetch fake ran out of responses at call ${calls.length}`,
+			);
+		}
+
+		return new Response(JSON.stringify(next.body), {
+			status: next.status,
+			headers: next.headers ?? {},
+		});
+	};
+
+	globalThis.fetch = fakeFetch;
+
+	return calls;
+}
+
+// A connection that never landed, which is what fetch rejects with — distinct from any HTTP status.
+function installFetchFailure(): FetchCall[] {
+	const calls: FetchCall[] = [];
+
+	const fakeFetch: typeof fetch = async (input, init) => {
+		calls.push({ url: String(input), init: init ?? {} });
+		throw new TypeError("Failed to fetch");
+	};
+
+	globalThis.fetch = fakeFetch;
+
+	return calls;
+}
+
+// The bounds narrowing for calls[n] lives in these two readers instead of in every test.
+function payloadOf(calls: FetchCall[], index: number): Record<string, unknown> {
+	const call = calls[index];
+
+	if (call === undefined)
+		throw new Error(`no request was made at index ${index}`);
+	if (typeof call.init.body !== "string") {
+		throw new Error("request body was not a JSON string");
+	}
+
+	const parsed: unknown = JSON.parse(call.init.body);
+
+	if (typeof parsed !== "object" || parsed === null) {
+		throw new Error("request body was not a JSON object");
+	}
+
+	return { ...parsed };
+}
+
+function headersOf(calls: FetchCall[], index: number): Headers {
+	const call = calls[index];
+
+	if (call === undefined)
+		throw new Error(`no request was made at index ${index}`);
+
+	return new Headers(call.init.headers);
+}
+
+function embedding(seed: number): number[] {
+	return Array.from({ length: EMBEDDING_DIM }, (_, i) => (seed + i) / 10_000);
+}
+
+function embeddingBody(count: number): VoyageEmbeddingResponse {
+	return {
+		object: "list",
+		data: Array.from({ length: count }, (_, index) => ({
+			embedding: embedding(index),
+			index,
+		})),
+		model: VOYAGE_MODEL,
+		usage: { total_tokens: 8 },
+	};
+}
+
+function rerankBody(scores: number[]): VoyageRerankResponse {
+	return {
+		object: "list",
+		results: scores.map((score, index) => ({
+			index,
+			relevance_score: score,
+		})),
+		model: VOYAGE_RERANK_MODEL,
+		usage: { total_tokens: 12 },
+	};
+}
+
+let stored: Map<string, unknown>;
+
+beforeEach(async () => {
+	stored = installStorageFake();
+	await setApiKey(API_KEY);
+});
+
+afterEach(() => {
+	globalThis.fetch = realFetch;
+	vi.useRealTimers();
+});
+
+// SECURITY: the key belongs in exactly one place on the wire.
+test("buildRequestHeaders carries the key in an Authorization bearer header", () => {
+	const headers = new Headers(buildRequestHeaders(API_KEY));
+
+	expect(headers.get("authorization")).toBe(`Bearer ${API_KEY}`);
+	expect(headers.get("content-type")).toContain("application/json");
+});
+
+test("buildEmbeddingPayload names the embedding model and pins the output dimension", () => {
+	expect(buildEmbeddingPayload(["hello"], "document")).toMatchObject({
+		model: VOYAGE_MODEL,
+		output_dimension: EMBEDDING_DIM,
+	});
+});
+
+test("buildEmbeddingPayload passes the caller's input_type through untouched", () => {
+	expect(buildEmbeddingPayload(["hello"], "query")).toMatchObject({
+		input_type: "query",
+	});
+});
+
+// The two model lines are a separate family. Passing the embedder as the reranker fails the call.
+test("buildRerankPayload names the reranker model and never the embedding model", () => {
+	const payload = buildRerankPayload("how do I cancel", ["a", "b"]);
+
+	expect(payload).toMatchObject({ model: VOYAGE_RERANK_MODEL });
+	expect(JSON.stringify(payload)).not.toContain(VOYAGE_MODEL);
+});
+
+test("parseEmbeddingResponse returns one EMBEDDING_DIM vector per input", () => {
+	const vectors = parseEmbeddingResponse(embeddingBody(3));
+
+	expect(vectors).toHaveLength(3);
+	for (const vector of vectors) {
+		expect(vector).toBeInstanceOf(Float32Array);
+		expect(vector).toHaveLength(EMBEDDING_DIM);
+	}
+});
+
+// The response's index field is the contract, not arrival order — vectors paired with the wrong
+// text would store every chunk under a neighbour's meaning and never fail loudly.
+test("parseEmbeddingResponse restores the order the texts were sent in", () => {
+	const outOfOrder: VoyageEmbeddingResponse = {
+		object: "list",
+		data: [
+			{ embedding: embedding(50), index: 1 },
+			{ embedding: embedding(10), index: 0 },
+		],
+		model: VOYAGE_MODEL,
+		usage: { total_tokens: 8 },
+	};
+
+	const vectors = parseEmbeddingResponse(outOfOrder);
+
+	expect(vectors[0]?.[0]).toBeCloseTo(10 / 10_000);
+	expect(vectors[1]?.[0]).toBeCloseTo(50 / 10_000);
+});
+
+test("parseRerankResponse maps relevance_score to score and keeps the wire's rank order", () => {
+	const preSorted: VoyageRerankResponse = {
+		object: "list",
+		results: [
+			{ index: 3, relevance_score: 0.91 },
+			{ index: 0, relevance_score: 0.42 },
+		],
+		model: VOYAGE_RERANK_MODEL,
+		usage: { total_tokens: 12 },
+	};
+
+	expect(parseRerankResponse(preSorted)).toEqual([
+		{ index: 3, score: 0.91 },
+		{ index: 0, score: 0.42 },
+	]);
+});
+
+test("isUnauthorized covers 401 and 403 only", () => {
+	expect(isUnauthorized(401)).toBe(true);
+	expect(isUnauthorized(403)).toBe(true);
+	expect(isUnauthorized(429)).toBe(false);
+	expect(isUnauthorized(500)).toBe(false);
+});
+
+test("isRateLimited covers 429 only", () => {
+	expect(isRateLimited(429)).toBe(true);
+	expect(isRateLimited(400)).toBe(false);
+	expect(isRateLimited(503)).toBe(false);
+});
+
+test("isServerError covers 5xx and no 4xx", () => {
+	expect(isServerError(500)).toBe(true);
+	expect(isServerError(503)).toBe(true);
+	expect(isServerError(429)).toBe(false);
+	expect(isServerError(400)).toBe(false);
+});
+
+// The predicate both naive defaults get wrong: retrying a bad key burns the rate limit, and not
+// retrying a 503 hard-fails a call that would have worked a second later.
+test("shouldRetry is true for transient failures and false for terminal ones", () => {
+	expect(shouldRetry(new RateLimitError("rate limited", 1_000))).toBe(true);
+	expect(shouldRetry(new NetworkError("connection reset"))).toBe(true);
+	expect(shouldRetry(new ApiKeyError("invalid key"))).toBe(false);
+	expect(shouldRetry(new EmbeddingError("batch too large"))).toBe(false);
+});
+
+test("calculateBackoffMs doubles with each attempt", () => {
+	expect(calculateBackoffMs(0)).toBeGreaterThan(0);
+	expect(calculateBackoffMs(1)).toBe(calculateBackoffMs(0) * 2);
+	expect(calculateBackoffMs(2)).toBe(calculateBackoffMs(1) * 2);
+});
+
+// Asserts a ceiling exists without pinning its value: doubling forever would schedule a wait
+// measured in days.
+test("calculateBackoffMs stops growing once it reaches its ceiling", () => {
+	expect(calculateBackoffMs(30)).toBe(calculateBackoffMs(31));
+});
+
+test("retryWithBackoff retries a rate-limit error and returns the eventual success", async () => {
+	vi.useFakeTimers();
+	let attempts = 0;
+
+	const pending = retryWithBackoff(async () => {
+		attempts++;
+		if (attempts === 1) throw new RateLimitError("rate limited", 1_000);
+		return "embedded";
+	});
+
+	await vi.runAllTimersAsync();
+
+	expect(await pending).toBe("embedded");
+	expect(attempts).toBe(2);
+});
+
+test("retryWithBackoff surfaces an ApiKeyError on the first attempt", async () => {
+	vi.useFakeTimers();
+	let attempts = 0;
+
+	const pending = retryWithBackoff(async () => {
+		attempts++;
+		throw new ApiKeyError("invalid key");
+	});
+	const settled = expect(pending).rejects.toBeInstanceOf(ApiKeyError);
+
+	await vi.runAllTimersAsync();
+	await settled;
+
+	expect(attempts).toBe(1);
+});
+
+test("retryWithBackoff gives up after a bounded number of attempts", async () => {
+	vi.useFakeTimers();
+	let attempts = 0;
+
+	const pending = retryWithBackoff(async () => {
+		attempts++;
+		throw new RateLimitError("rate limited", 1_000);
+	});
+	const settled = expect(pending).rejects.toBeInstanceOf(RateLimitError);
+
+	await vi.runAllTimersAsync();
+	await settled;
+
+	expect(attempts).toBeGreaterThan(1);
+	expect(attempts).toBeLessThanOrEqual(10);
+});
+
+// The assertion that cannot be skipped: a swapped input_type degrades every search silently, with
+// no error anywhere to trace it back to.
+test("embedDocuments sends input_type document", async () => {
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(2) }]);
+
+	await embedDocuments(["first message", "second message"]);
+
+	expect(payloadOf(calls, 0).input_type).toBe("document");
+});
+
+test("embedQuery sends input_type query", async () => {
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	await embedQuery("how do I cancel my plan");
+
+	expect(payloadOf(calls, 0).input_type).toBe("query");
+});
+
+test("embedDocuments returns one vector per text", async () => {
+	installFetchFake([{ status: 200, body: embeddingBody(2) }]);
+
+	const vectors = await embedDocuments(["first", "second"]);
+
+	expect(vectors).toHaveLength(2);
+	expect(vectors[0]).toHaveLength(EMBEDDING_DIM);
+});
+
+test("embedQuery returns a single vector", async () => {
+	installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	const vector = await embedQuery("how do I cancel my plan");
+
+	expect(vector).toBeInstanceOf(Float32Array);
+	expect(vector).toHaveLength(EMBEDDING_DIM);
+});
+
+test("embedDocuments sends the stored key in the Authorization header", async () => {
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	await embedDocuments(["first"]);
+
+	expect(headersOf(calls, 0).get("authorization")).toBe(`Bearer ${API_KEY}`);
+});
+
+test("rerank posts the reranker model with the query and its candidates", async () => {
+	const calls = installFetchFake([
+		{ status: 200, body: rerankBody([0.9, 0.4]) },
+	]);
+
+	await rerank("how do I cancel", ["cancelling is easy", "unrelated"]);
+
+	const payload = payloadOf(calls, 0);
+
+	expect(payload.model).toBe(VOYAGE_RERANK_MODEL);
+	expect(payload.query).toBe("how do I cancel");
+});
+
+// 401 is a security failure, not a transient one — a second request only spends rate limit.
+test("a 401 surfaces ApiKeyError after exactly one request", async () => {
+	const calls = installFetchFake([
+		{ status: 401, body: { detail: "invalid api key" } },
+	]);
+
+	await expect(embedQuery("how do I cancel")).rejects.toBeInstanceOf(
+		ApiKeyError,
+	);
+	expect(calls).toHaveLength(1);
+});
+
+test("a 429 followed by a 200 succeeds on the retry", async () => {
+	vi.useFakeTimers();
+	const calls = installFetchFake([
+		{
+			status: 429,
+			body: { detail: "rate limited" },
+			headers: { "retry-after": "1" },
+		},
+		{ status: 200, body: embeddingBody(1) },
+	]);
+
+	const pending = embedQuery("how do I cancel");
+	await vi.runAllTimersAsync();
+
+	expect(await pending).toHaveLength(EMBEDDING_DIM);
+	expect(calls).toHaveLength(2);
+});
+
+// No key means no request at all: a paid call with an empty Authorization header would come back
+// 401 and read as "your key is wrong" rather than "you have not set one".
+test("embedQuery throws ApiKeyError without calling fetch when no key is stored", async () => {
+	stored.clear();
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	await expect(embedQuery("how do I cancel")).rejects.toBeInstanceOf(
+		ApiKeyError,
+	);
+	expect(calls).toHaveLength(0);
+});
+
+test("validateApiKey is true when Voyage accepts the key", async () => {
+	installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	expect(await validateApiKey(API_KEY)).toBe(true);
+});
+
+test("validateApiKey is false when Voyage rejects the key", async () => {
+	installFetchFake([{ status: 401, body: { detail: "invalid api key" } }]);
+
+	expect(await validateApiKey("pa-wrong-key-000000000000000")).toBe(false);
+});
+
+// Onboarding validates a key that storage has never seen, so reading the stored one would answer
+// about the wrong key entirely.
+test("validateApiKey uses the supplied key rather than the stored one", async () => {
+	const candidate = "pa-candidate-key-00000000000";
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	await validateApiKey(candidate);
+
+	expect(headersOf(calls, 0).get("authorization")).toBe(`Bearer ${candidate}`);
+});
+
+// "I could not reach Voyage" is not "your key is bad" — returning false here would tell a user to
+// replace a key that works.
+test("validateApiKey throws on a network failure instead of answering false", async () => {
+	installFetchFailure();
+
+	await expect(validateApiKey(API_KEY)).rejects.toBeInstanceOf(NetworkError);
+});
+
+// SECURITY: the seam between this module and logger.ts. A Voyage failure is the most likely place
+// for a key to end up in a log line, so the scrub is pinned from this side too.
+test("a log line carrying the key is redacted before it reaches the console", () => {
+	const entry = formatLogEntry(
+		"error",
+		`Voyage call failed: Bearer ${API_KEY}`,
+	);
+
+	expect(entry).not.toContain(API_KEY);
+	expect(scrubSensitiveData({ apiKey: API_KEY })).not.toMatchObject({
+		apiKey: API_KEY,
+	});
+});

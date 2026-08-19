@@ -1,0 +1,180 @@
+import {
+	EMBEDDING_DIM,
+	VOYAGE_API_URL,
+	VOYAGE_MODEL,
+	VOYAGE_RERANK_MODEL,
+} from "../shared/constants";
+import type {
+	RerankResult,
+	VoyageEmbeddingResponse,
+	VoyageRerankResponse,
+} from "../shared/types";
+
+// Every Voyage AI call the extension makes — embeddings, reranking, key validation — goes through
+// this file, so a provider swap or a wire-shape fix is a single-file edit.
+// SECURITY: the only outbound network destination in the extension is VOYAGE_API_URL, and the API
+// key exists here only as an argument on its way into an Authorization header. It is never logged,
+// never placed in a payload or URL, and never stored — settings.ts owns storage.
+
+// Status codes become typed errors before anything else looks at them: 401/403 -> ApiKeyError,
+// 429 -> RateLimitError carrying the response's Retry-After, 5xx and a connection that never
+// landed -> NetworkError, 400 and every other 4xx -> EmbeddingError. shouldRetry then reads the
+// class, never the status, which is what keeps the retry rule in one place.
+
+const EMBEDDINGS_PATH = "/embeddings";
+const RERANK_PATH = "/rerank";
+
+// Free tier is 3 RPM and 10K TPM, so a doubling wait from one second reaches the ~20s a rate-limit
+// window actually costs by the third attempt. The ceiling stops it growing past a minute, and the
+// attempt cap is what makes "retryable" bounded rather than a loop.
+const BACKOFF_BASE_MS = 1_000;
+const BACKOFF_CEILING_MS = 60_000;
+const MAX_RETRY_ATTEMPTS = 4;
+
+// SECURITY: builds the only header that ever carries the API key. Returns the Authorization and
+// content-type pair every Voyage request sends; the key arrives from settings.getApiKey() (or, for
+// validateApiKey, from the user's own input) and leaves this module only inside this header.
+export function buildRequestHeaders(key: string): Record<string, string> {
+	throw new Error("not implemented");
+}
+
+// The body of an embeddings request: the texts, VOYAGE_MODEL, the caller's input_type, and
+// output_dimension pinned to EMBEDDING_DIM. Sending the dimension is what makes a re-tuned
+// EMBEDDING_DIM travel to the API instead of quietly returning 1024-long vectors that the database
+// then drops as stale-dimension junk.
+// ASSUMPTION: "output_dimension" is the wire name for the Matryoshka choice — confirm against
+// Voyage's docs before implementing.
+export function buildEmbeddingPayload(
+	texts: string[],
+	inputType: string,
+): object {
+	throw new Error("not implemented");
+}
+
+// The body of a rerank request: the query, the candidate texts, and VOYAGE_RERANK_MODEL. The model
+// here is the reranker family and never VOYAGE_MODEL — an embedding model is not a valid reranker
+// and the call fails outright.
+export function buildRerankPayload(
+	query: string,
+	candidates: string[],
+): object {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// Turns an embeddings body into vectors ordered the way the caller sent its texts, keyed off the
+// response's index field rather than arrival order. Throws EmbeddingError if a vector is not
+// EMBEDDING_DIM long: that means the request and the storage schema disagree about the Matryoshka
+// dimension, which is a bug to surface, not a value to store.
+export function parseEmbeddingResponse(
+	response: VoyageEmbeddingResponse,
+): Float32Array[] {
+	throw new Error("not implemented");
+}
+
+// Narrows a rerank body to {index, score} pairs, where index points into the candidate array that
+// was sent and score is the wire's relevance_score. Voyage returns them sorted by relevance, so
+// array order is rank order and nothing downstream re-sorts.
+export function parseRerankResponse(
+	response: VoyageRerankResponse,
+): RerankResult[] {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// True for 401 and 403 — the key is missing, wrong, or not entitled. Terminal, not transient:
+// retrying a bad key only burns the rate limit, so this routes the user to fix their key instead.
+export function isUnauthorized(status: number): boolean {
+	throw new Error("not implemented");
+}
+
+// True for 429 only — the free tier's 3 RPM / 10K TPM ceiling. The one status whose response
+// carries a Retry-After worth more than the computed backoff.
+export function isRateLimited(status: number): boolean {
+	throw new Error("not implemented");
+}
+
+// True for 5xx — Voyage's problem rather than the request's, so it is worth sending again
+// unchanged. Every non-429 4xx is terminal: the same request would fail the same way.
+export function isServerError(status: number): boolean {
+	throw new Error("not implemented");
+}
+
+// The retry predicate for every Voyage call: true for RateLimitError and NetworkError (a 429, a
+// 5xx, or a connection that never landed), false for ApiKeyError and EmbeddingError (a bad key, or
+// a malformed or oversized batch). Both naive defaults are bugs — retry-only-429 hard-fails a
+// recoverable 503, and retry-on-anything spins forever on a bad key.
+export function shouldRetry(error: Error): boolean {
+	throw new Error("not implemented");
+}
+
+// SECURITY: the one place a failed Voyage call is written down. Logs the error's name and the
+// status through logger.log and nothing else — a raw network error can carry the Authorization
+// header or the request body, so the error object itself never reaches a console.
+// ASSUMPTION: STRUCTURE.md describes this as "decides whether to retry or surface", which predates
+// shouldRetry owning that decision and retryWithBackoff acting on it. Read here as the logging half
+// only, which is also all the void return allows. Confirm before implementing.
+export function handleApiError(error: Error): void {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// The wait before retry number `attempt`, counting from 0: BACKOFF_BASE_MS doubled per attempt and
+// clamped at BACKOFF_CEILING_MS. Deterministic, with no jitter — one browser makes one Voyage
+// request at a time here, so there is no thundering herd to spread out.
+export function calculateBackoffMs(attempt: number): number {
+	throw new Error("not implemented");
+}
+
+// Runs fn, retrying while shouldRetry calls the failure transient, up to MAX_RETRY_ATTEMPTS. Waits
+// the error's own retryAfterMs when a 429 supplied one, otherwise calculateBackoffMs(attempt). A
+// terminal error is rethrown on the spot and a spent budget rethrows the last one, so this never
+// loops unbounded and never swallows — the caller's boundary still sees every failure.
+export function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// Embeds chat text for storage with input_type "document", returning one vector per input in the
+// order the texts were given. The asymmetry is load-bearing: Voyage instructs the model differently
+// for documents than for queries, and the wrong type degrades every later search silently instead
+// of failing. Throws ApiKeyError when no key is stored; the caller batches within the API caps.
+export function embedDocuments(texts: string[]): Promise<Float32Array[]> {
+	throw new Error("not implemented");
+}
+
+// Embeds one search query with input_type "query" — the other half of the asymmetry, and the only
+// embedding call a search makes. Throws ApiKeyError when no key is stored. The query cache sits in
+// front of this function rather than inside it, so every call that reaches here is a paid request.
+export function embedQuery(text: string): Promise<Float32Array> {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// Scores the top-K candidates against the query with the cross-encoder reranker — the main quality
+// lever over raw cosine, and the reason a lite embedder suffices. Returns the wire body as-is; the
+// caller narrows it through parseRerankResponse. It cannot recover recall, since it only ever sees
+// what the similarity stage already surfaced.
+export function rerank(
+	query: string,
+	candidates: string[],
+): Promise<VoyageRerankResponse> {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// SECURITY: takes the key as an argument instead of reading storage — onboarding validates a key
+// that is not stored yet, and nothing here writes one.
+// True when a minimal embedding call succeeds on the supplied key, false when Voyage rejects it.
+// The single source of truth both onboarding and options call, so neither grows its own test call.
+// Not retried, and a network failure throws rather than returning false — that is "unknown", not
+// "bad key", and telling users their working key is invalid is the worse answer.
+export function validateApiKey(key: string): Promise<boolean> {
+	throw new Error("not implemented");
+}
