@@ -158,12 +158,12 @@ Wraps all Voyage AI API interactions. Abstracted so switching providers only tou
 - `embedDocuments(texts: string[]): Promise<Float32Array[]>` — embeds an array of message texts with input_type: document
 - `embedQuery(text: string): Promise<Float32Array>` — embeds a single search query with input_type: query
 - `rerank(query: string, candidates: string[]): Promise<VoyageRerankResponse>` — calls the Voyage rerank endpoint with the query and top-K candidates
-- `handleApiError(error: Error): void` — categorises errors and decides whether to retry or surface to the user
+- `handleApiError(error: Error): void` — logs a failed Voyage call with scrubbed context (error name and status only). Logging half only — the retry decision belongs to `shouldRetry`, and surfacing to the caller's boundary.
 - `retryWithBackoff<T>(fn: () => Promise<T>): Promise<T>` — wraps any request with exponential backoff and configurable retry count
 - `validateApiKey(key: string): Promise<boolean>` — sends a minimal one-word embedding call to confirm the key is active. Used by both onboarding and options. Single source of truth for key validation.
 
 **Minor functions**
-`buildRequestHeaders(key: string): Record<string, string>` · `buildEmbeddingPayload(texts: string[], inputType: string): object` · `buildRerankPayload(query: string, candidates: string[]): object` · `parseEmbeddingResponse(response: VoyageEmbeddingResponse): Float32Array[]` · `parseRerankResponse(response: VoyageRerankResponse): RerankResult[]` · `isUnauthorized(status: number): boolean` · `isRateLimited(status: number): boolean` · `isServerError(status: number): boolean` · `shouldRetry(error: Error): boolean` · `calculateBackoffMs(attempt: number): number`
+`buildRequestHeaders(key: string): Record<string, string>` · `buildEmbeddingPayload(texts: string[], inputType: string): object` · `buildRerankPayload(query: string, candidates: string[]): object` · `postToVoyage(path: string, payload: object, key: string): Promise<unknown>` — module-private; the extension's only `fetch`. Owns the status→typed-error mapping (401/403 → `ApiKeyError`, 429 → `RateLimitError` with Retry-After, 5xx and connection failure → `NetworkError`, other non-2xx → `EmbeddingError`) and returns the body parsed but unvalidated · `parseEmbeddingResponse(response: unknown): Float32Array[]` — the embeddings trust boundary: validates the wire shape, throws `EmbeddingError` on a malformed body or a vector that is not `EMBEDDING_DIM` long · `parseRerankResponse(response: unknown): RerankResult[]` — the rerank trust boundary: validates the wire shape, throws `EmbeddingError` on a malformed body · `isUnauthorized(status: number): boolean` · `isRateLimited(status: number): boolean` · `isServerError(status: number): boolean` · `shouldRetry(error: Error): boolean` · `calculateBackoffMs(attempt: number): number`
 
 ---
 
@@ -276,12 +276,14 @@ Tracks search quality signals locally. Computes MRR, records behavioural events 
 - `recordDwellTime(queryHash: string, position: number, ms: number): void` — logs how long a user spent on a clicked result before moving on
 - `recordRefinement(queryHash: string, refinementScore: number): void` — logs a query refinement as a dissatisfaction signal. Stores only the derived score; raw query text is never persisted.
 - `recordResultQuality(queryHash: string, topScore: number, scoreSpread: number): void` — logs the rerank score distribution at query time (top score and top-to-median gap) as an intrinsic, content-free failure signal.
-- `computeMRR(): number` — computes Mean Reciprocal Rank across recent search events
+- `computeMRR(): Promise<number>` — computes Mean Reciprocal Rank across recent search events
 
 **Minor functions**
-`anonymizeQuery(query: string): string` · `getRecentEvents(): AnalyticsEvent[]` · `aggregateMetrics(): object` · `pruneOldEvents(): void`
+`anonymizeQuery(query: string): string` · `getRecentEvents(): Promise<AnalyticsEvent[]>` · `aggregateMetrics(): Promise<{ searchCount: number; clickThroughRate: number; mrr: number }>` · `pruneOldEvents(): void` · `hydrate(): Promise<void>` — module-private, memoized; loads the stored buffer into memory once per worker, dropping events that fail validation (storage is a trust boundary) · `persist(): Promise<void>` — module-private; snapshots the pruned buffer back to `chrome.storage.local` · `persistInBackground(): void` — module-private; the single `.catch()` behind the fire-and-forget write the five synchronous `record*` functions make
 
 > `anonymizeQuery` wraps `computeHash` from `shared/hash.ts`. Do not reimplement hashing here.
+
+> **Persistence.** The event buffer lives in memory and is mirrored to `chrome.storage.local` under its own key, because an MV3 service worker is killed after ~30s idle and the dashboard tracks long-term quality. The five `record*` functions stay synchronous — they push, prune, then fire `persist()` with its own `.catch()`; the readers `await hydrate()` first. Writes are whole-buffer snapshots, so a lost write cannot lose an update. `settings.clearAllSettings()` clears the namespace, so a factory reset erases analytics too — ratified, and `clearIndex` still leaves it alone.
 
 ---
 
