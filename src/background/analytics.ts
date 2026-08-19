@@ -145,7 +145,11 @@ export function computeMRR(): number {
 // The dashboard's summary line: how many searches ran, how often one led to a click, and the MRR
 // across the same buffer. Everything finer-grained than this the dashboard reads from
 // getRecentEvents, so this stays the three numbers that answer "is it working".
-export function aggregateMetrics(): object {
+export function aggregateMetrics(): {
+	searchCount: number;
+	clickThroughRate: number;
+	mrr: number;
+} {
 	const searches = events.filter((event) => event.type === "search");
 	const clickedQueries = new Set(
 		events
