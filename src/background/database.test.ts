@@ -135,6 +135,30 @@ test("isMessageIndexed is false for a message that was never stored", async () =
 	expect(await isMessageIndexed("msg-absent", "hash-1")).toBe(false);
 });
 
+// Every other case here stores a single chunk, so a check for "exactly one match" would satisfy
+// them and then report false for every real multi-chunk message — re-embedding what is already
+// stored, at cost, on every pass.
+test("isMessageIndexed is true for a message stored as several chunks", async () => {
+	await storeEmbeddings([
+		record({ id: "msg-1:0", chunkIndex: 0 }),
+		record({ id: "msg-1:1", chunkIndex: 1 }),
+		record({ id: "msg-1:2", chunkIndex: 2 }),
+	]);
+
+	expect(await isMessageIndexed("msg-1", "hash-1")).toBe(true);
+});
+
+// Two messages holding identical text hash identically — "thanks" twice in one chat is enough.
+// The edited-message test pins that the hash half of the key matters; this pins the id half, so a
+// lookup on contentHash alone cannot pass by vouching for a message that was never embedded.
+test("isMessageIndexed is false for an unstored message sharing another's hash", async () => {
+	await storeEmbeddings([
+		record({ messageId: "msg-1", contentHash: "hash-1" }),
+	]);
+
+	expect(await isMessageIndexed("msg-2", "hash-1")).toBe(false);
+});
+
 test("storeEmbeddings replaces a record with the same id rather than duplicating it", async () => {
 	await storeEmbeddings([record({ text: "first" })]);
 	await storeEmbeddings([record({ text: "second" })]);

@@ -74,10 +74,13 @@ export async function isMessageIndexed(
 	messageId: string,
 	contentHash: string,
 ): Promise<boolean> {
-	throw new Error("not implemented");
+	return (
+		(await db.embeddings
+			.where("[messageId+contentHash]")
+			.equals([messageId, contentHash])
+			.count()) > 0
+	);
 }
-
-// commit
 
 // The chat's metadata row, created with lastIndexedAt 0 if this is the first time the chat is seen.
 // Always returns a row so callers never branch on absence.
