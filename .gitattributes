@@ -1,0 +1,3 @@
+# Line endings are the repo's policy, not each machine's core.autocrlf setting.
+# text=auto lets git detect text vs binary; eol=lf checks text out as LF everywhere.
+* text=auto eol=lf
