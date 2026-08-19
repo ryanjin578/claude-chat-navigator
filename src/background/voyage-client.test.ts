@@ -324,10 +324,11 @@ test("retryWithBackoff retries a rate-limit error and returns the eventual succe
 		if (attempts === 1) throw new RateLimitError("rate limited", 1_000);
 		return "embedded";
 	});
+	const settled = expect(pending).resolves.toBe("embedded");
 
 	await vi.runAllTimersAsync();
+	await settled;
 
-	expect(await pending).toBe("embedded");
 	expect(attempts).toBe(2);
 });
 
@@ -463,9 +464,11 @@ test("a 429 followed by a 200 succeeds on the retry", async () => {
 	]);
 
 	const pending = embedQuery("how do I cancel");
-	await vi.runAllTimersAsync();
+	const settled = expect(pending).resolves.toHaveLength(EMBEDDING_DIM);
 
-	expect(await pending).toHaveLength(EMBEDDING_DIM);
+	await vi.runAllTimersAsync();
+	await settled;
+
 	expect(calls).toHaveLength(2);
 });
 
