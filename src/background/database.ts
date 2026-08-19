@@ -18,17 +18,22 @@ const db = new Dexie(DB_NAME) as Dexie & {
 // compound [messageId+contentHash] is what lets isMessageIndexed answer from keys alone. The vector
 // is stored but never indexed — an index on it would be meaningless and enormous.
 export function defineSchema(): void {
-	throw new Error("not implemented");
+	db.version(DB_VERSION).stores({
+		embeddings: "id, chatId, messageId, [messageId+contentHash]",
+		chats: "chatId",
+	});
 }
 
 // Opens the connection, applying any pending upgrade, and asks the browser for durable storage so
 // the index is not evicted under disk pressure. Call once before any other function here. A denied
 // persist() is not a failure — the data is merely evictable — but a failed open is.
 export async function init(): Promise<void> {
-	throw new Error("not implemented");
-}
+	if (db.isOpen()) return;
 
-// commit
+	defineSchema();
+	await db.open();
+	await navigator.storage?.persist();
+}
 
 // Writes a batch in one transaction, deleting every existing chunk of each batched message before
 // putting the new ones — replace-by-id alone would strand stale trailing chunks when an edited
