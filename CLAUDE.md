@@ -116,7 +116,7 @@ Before proposing code, run a self-critical pass: is this the simplest thing that
 The developer writes TypeScript only — no HTML or CSS. Mirrors the dry-run discipline: HAND = developer-written; GEN = AI-generated and only skimmed. GEN and HAND meet exclusively through typed function signatures: GEN render code receives data and emits events, never makes API/storage calls directly; HAND logic never reaches into GEN-built DOM. `textContent` only in GEN render code — no `innerHTML`.
 
 **GEN files (AI-owned outright):**
-`src/options/options.html` · `src/options/options.module.css` · `src/onboarding/onboarding.html` · `src/onboarding/onboarding.module.css` · `src/content/search-panel.module.css` · `src/content/panel.module.css` · `src/css-modules.d.ts` (CSS-module import plumbing)
+`src/background/analytics.ts` · `src/options/options.html` · `src/options/options.module.css` · `src/onboarding/onboarding.html` · `src/onboarding/onboarding.module.css` · `src/content/search-panel.module.css` · `src/content/panel.module.css` · `src/css-modules.d.ts` (CSS-module import plumbing)
 
 **GEN functions inside mixed files** (markup-coupled construction and rendering; each file's remaining functions are HAND):
 - `search-panel.ts` — `createPanel`, `destroyPanel`, `showPanel`, `hidePanel`, `buildResultCard`, `renderResults`, `renderEmptyState`, `renderErrorState`, `renderLoadingState`, `renderIndexingProgress`, `updateSearchInput`, `focusSearchInput`, `highlightSelectedResult`, `formatTimestamp`, `truncateText`
@@ -125,7 +125,7 @@ The developer writes TypeScript only — no HTML or CSS. Mirrors the dry-run dis
 
 **`background/settings.ts` is GEN (developer-authorized, 2026-08-17):** thin `chrome.storage.local` wrappers with no domain logic — it exercises Chrome extension plumbing, not the embedding/search core the developer is building to learn. Its tests stay HAND and pin the contract. Nothing in Security relaxes: the module is still the only door to the API key, `chrome.storage.sync` is still banned, and the `// SECURITY:` markers on `getApiKey`, `setApiKey`, and `clearAllSettings` still mean STOP and ask before editing them. Its callers stay HAND — `saveApiKey`, `resetEverything`, and `validateAndSaveKey` decide *when* the key is written and erased.
 
-**HAND (everything else):** all of `shared/` and `background/` except `settings.ts`, `content/index.ts`, `keystroke-interceptor.ts`, `chat-observer.ts`, `result-jumper.ts`, all tests, and the paid-API and destructive paths inside mixed files — `handleResultClick`, `handleKeyboardNavigation`, `saveApiKey`, `clearIndex`, `resetEverything`, `validateAndSaveKey`, `markOnboardingComplete`.
+**HAND (everything else):** all of `shared/` and `background/` except `settings.ts` and `analytics.ts`, `content/index.ts`, `keystroke-interceptor.ts`, `chat-observer.ts`, `result-jumper.ts`, all tests, and the paid-API and destructive paths inside mixed files — `handleResultClick`, `handleKeyboardNavigation`, `saveApiKey`, `clearIndex`, `resetEverything`, `validateAndSaveKey`, `markOnboardingComplete`.
 
 **`dom-reader.ts` is GEN from pasted HTML:** AI writes it, but only against live claude.ai HTML the developer pastes from DevTools. The DOM rule above is unchanged — never from guessed selectors.
 
