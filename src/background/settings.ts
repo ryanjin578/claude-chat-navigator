@@ -1,9 +1,11 @@
 import { ApiKeyError } from "../shared/errors";
 import type { Settings } from "../shared/types";
 
-// SECURITY: the single door to chrome.storage.local. Options, onboarding, and voyage-client all
-// read and write user settings and the Voyage API key through these functions and never touch
+// SECURITY: the single door to the API key and user settings in chrome.storage.local. Options,
+// onboarding, and voyage-client all read and write them through these functions and never touch
 // storage themselves, which is what keeps the key's read/write sites countable on one hand.
+// (analytics.ts owns a separate key in the same namespace for its event buffer; it never reads or
+// writes the two this module owns, and the key's door is still only here.)
 // chrome.storage.sync is never used anywhere in the extension — it replicates to Google's servers.
 
 const API_KEY_STORAGE_KEY = "voyageApiKey";
@@ -74,9 +76,11 @@ export async function setApiKey(key: string): Promise<void> {
 }
 
 // SECURITY: erases the API key along with everything else.
-// Wipes every key this module owns — settings, the first-run flag, and the API key — so the next
-// getSettings() reads defaults and the next getApiKey() reads null. This is the storage half of the
-// options page's resetEverything; clearIndex must not call it, since that path keeps the key.
+// Clears the whole chrome.storage.local namespace, so the next getSettings() reads defaults and the
+// next getApiKey() reads null. That is wider than this module's own three keys — analytics' event
+// buffer goes too, which is the ratified factory-reset behaviour, not an accident. This is the
+// storage half of the options page's resetEverything; clearIndex must not call it, since that path
+// keeps the key.
 export async function clearAllSettings(): Promise<void> {
 	await chrome.storage.local.clear();
 }
