@@ -59,10 +59,12 @@ export async function storeEmbeddings(
 export async function getEmbeddingsForChat(
 	chatId: string,
 ): Promise<EmbeddingRecord[]> {
-	throw new Error("not implemented");
+	return (await db.embeddings.where("chatId").equals(chatId).toArray()).filter(
+		(embedding) =>
+			embedding.vector instanceof Float32Array &&
+			embedding.vector.length === EMBEDDING_DIM,
+	);
 }
-
-// commit
 
 // True when this message is already stored at exactly this content hash — the check the indexing
 // queue runs before spending an API call, so a hash mismatch means the message was edited and must

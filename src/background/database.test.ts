@@ -88,6 +88,36 @@ test("getEmbeddingsForChat drops records whose vector is not EMBEDDING_DIM long"
 	expect(await getEmbeddingsForChat("chat-1")).toEqual([]);
 });
 
+// The length is right, so only the type check catches this one. IndexedDB hands back whatever
+// shape was written, and a plain array reaching dotProduct is the same garbage as a short vector.
+test("getEmbeddingsForChat drops a record whose vector is a plain array", async () => {
+	await storeEmbeddings([
+		record({
+			vector: new Array(EMBEDDING_DIM).fill(0) as unknown as Float32Array,
+		}),
+	]);
+
+	expect(await getEmbeddingsForChat("chat-1")).toEqual([]);
+});
+
+// The two drop tests above store nothing but a bad record, so a reader that always returned an
+// empty array would satisfy them. This pins that the filter removes only what it should.
+test("getEmbeddingsForChat keeps the usable records alongside a dropped one", async () => {
+	await storeEmbeddings([
+		record({ id: "msg-1:0", messageId: "msg-1" }),
+		record({
+			id: "msg-2:0",
+			messageId: "msg-2",
+			vector: new Float32Array(EMBEDDING_DIM / 2),
+		}),
+	]);
+
+	const embeddings = await getEmbeddingsForChat("chat-1");
+
+	expect(embeddings).toHaveLength(1);
+	expect(embeddings[0]?.messageId).toBe("msg-1");
+});
+
 test("isMessageIndexed is true for a stored message at its stored hash", async () => {
 	await storeEmbeddings([record({ contentHash: "hash-1" })]);
 
