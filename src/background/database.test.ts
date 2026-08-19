@@ -293,10 +293,37 @@ test("getStorageStats counts the stored records", async () => {
 	expect(stats.bytes).toBeGreaterThanOrEqual(2 * EMBEDDING_DIM * 4);
 });
 
+// A fresh install has nothing stored and the options page can be opened right away. Summing with
+// reduce and no initial value throws on an empty array, so this pins the zero case against a
+// later rewrite that looks tidier.
+test("getStorageStats reports zeroes for an empty store", async () => {
+	expect(await getStorageStats()).toEqual({ count: 0, bytes: 0 });
+});
+
+// Storage usage is what sits on disk, not what search can use. getEmbeddingsForChat drops a
+// record whose vector fails the dimension check; reusing that filter here would hide exactly the
+// stale records the user opened the page to find.
+test("getStorageStats counts a record whose vector is unusable", async () => {
+	await storeEmbeddings([
+		record({ vector: new Float32Array(EMBEDDING_DIM / 2) }),
+	]);
+
+	expect((await getStorageStats()).count).toBe(1);
+});
+
 // The vector is 4 KB and the text is a few dozen bytes, so an estimate that forgot the vector
 // would be off by orders of magnitude rather than a little.
 test("estimateRecordSize is at least the vector's own byte length", async () => {
 	expect(estimateRecordSize(record())).toBeGreaterThanOrEqual(
 		EMBEDDING_DIM * 4,
 	);
+});
+
+// The vector dwarfs the text, so a lower bound on the total cannot tell whether the text was
+// counted at all. Two records differing only in text isolate that half of the sum.
+test("estimateRecordSize grows with the length of the text", async () => {
+	const short = estimateRecordSize(record({ text: "ab" }));
+	const long = estimateRecordSize(record({ text: "abcd" }));
+
+	expect(long - short).toBe(4);
 });

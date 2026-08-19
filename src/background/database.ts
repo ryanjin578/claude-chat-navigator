@@ -8,6 +8,8 @@ import type { ChatMetadata, EmbeddingRecord } from "../shared/types";
 
 const DB_NAME = "claude-chat-navigator";
 
+const BYTES_PER_CHAR = 2;
+
 const db = new Dexie(DB_NAME) as Dexie & {
 	embeddings: EntityTable<EmbeddingRecord, "id">;
 	chats: EntityTable<ChatMetadata, "chatId">;
@@ -105,7 +107,8 @@ export async function markChatIndexed(
 // Empties both stores. This is the options page's clearIndex — it destroys embeddings only, and
 // must leave chrome.storage.local alone so the API key and settings survive.
 export async function clearAll(): Promise<void> {
-	throw new Error("not implemented");
+	await db.chats.clear();
+	await db.embeddings.clear();
 }
 
 // How many records are stored and roughly how many bytes they occupy, for the options page's
@@ -115,16 +118,25 @@ export async function getStorageStats(): Promise<{
 	count: number;
 	bytes: number;
 }> {
-	throw new Error("not implemented");
+	const storedEmbeddings = await db.embeddings.toArray();
+	const count = storedEmbeddings.length;
+	let bytes = 0;
+
+	for (const embedding of storedEmbeddings) {
+		bytes += estimateRecordSize(embedding);
+	}
+
+	return {
+		count,
+		bytes,
+	};
 }
 
 // Rough byte cost of one record — the vector's byteLength plus its text at two bytes per character.
 // The vector dominates by an order of magnitude, so the string estimate does not need to be exact.
 export function estimateRecordSize(record: EmbeddingRecord): number {
-	throw new Error("not implemented");
+	return record.vector.byteLength + BYTES_PER_CHAR * record.text.length;
 }
-
-// commit
 
 // Applies the data changes a schema upgrade needs beyond what defineSchema's store declarations do
 // on their own — reshaping or discarding rows that an older version wrote. At DB_VERSION 1 there is
