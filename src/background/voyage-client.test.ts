@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
 	EMBEDDING_DIM,
+	VOYAGE_API_URL,
 	VOYAGE_MODEL,
 	VOYAGE_RERANK_MODEL,
 } from "../shared/constants";
@@ -243,7 +244,7 @@ test("parseEmbeddingResponse restores the order the texts were sent in", () => {
 	const outOfOrder: VoyageEmbeddingResponse = {
 		object: "list",
 		data: [
-			{ embedding: embedding(50), index: 1 },
+			{ embedding: embedding(5_000), index: 1 },
 			{ embedding: embedding(10), index: 0 },
 		],
 		model: VOYAGE_MODEL,
@@ -252,8 +253,8 @@ test("parseEmbeddingResponse restores the order the texts were sent in", () => {
 
 	const vectors = parseEmbeddingResponse(outOfOrder);
 
-	expect(vectors[0]?.[0]).toBeCloseTo(10 / 10_000);
-	expect(vectors[1]?.[0]).toBeCloseTo(50 / 10_000);
+	expect(vectors[0]?.[0]).toBeCloseTo(10 / 10_000, 4);
+	expect(vectors[1]?.[0]).toBeCloseTo(5_000 / 10_000, 4);
 });
 
 test("parseRerankResponse maps relevance_score to score and keeps the wire's rank order", () => {
@@ -405,6 +406,24 @@ test("embedDocuments sends the stored key in the Authorization header", async ()
 	await embedDocuments(["first"]);
 
 	expect(headersOf(calls, 0).get("authorization")).toBe(`Bearer ${API_KEY}`);
+});
+
+// SECURITY: the one-outbound-host rule from the code side. host_permissions enforces it at
+// runtime, but a request built against a stray host would fail as a browser block rather than as
+// the mistake it is, so the destination is pinned here too.
+test("every request goes to the Voyage host", async () => {
+	const calls = installFetchFake([
+		{ status: 200, body: embeddingBody(1) },
+		{ status: 200, body: rerankBody([0.9]) },
+	]);
+
+	await embedQuery("how do I cancel");
+	await rerank("how do I cancel", ["cancelling is easy"]);
+
+	expect(calls).toHaveLength(2);
+	for (const call of calls) {
+		expect(call.url.startsWith(VOYAGE_API_URL)).toBe(true);
+	}
 });
 
 test("rerank posts the reranker model with the query and its candidates", async () => {
