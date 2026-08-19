@@ -135,6 +135,52 @@ test("storeEmbeddings drops a message's stale chunks when it re-chunks to fewer"
 	expect(await isMessageIndexed("msg-1", "hash-1")).toBe(false);
 });
 
+// The delete is scoped to the messages being written, not to their chat. A filter one level
+// too broad wipes every other message the chat already had and passes the shrink-edit test.
+test("storeEmbeddings leaves messages outside the batch untouched", async () => {
+	await storeEmbeddings([
+		record({ id: "msg-1:0", messageId: "msg-1", text: "first" }),
+		record({ id: "msg-2:0", messageId: "msg-2", text: "second" }),
+	]);
+
+	await storeEmbeddings([
+		record({ id: "msg-1:0", messageId: "msg-1", text: "rewritten" }),
+	]);
+
+	const embeddings = await getEmbeddingsForChat("chat-1");
+
+	expect(embeddings).toHaveLength(2);
+	expect(
+		embeddings.find((embedding) => embedding.messageId === "msg-2")?.text,
+	).toBe("second");
+});
+
+// The other direction of the edit case: an expanded message must end up with all of its new
+// chunks, not only the ones whose ids happened to already exist.
+test("storeEmbeddings keeps every chunk when a message re-chunks to more", async () => {
+	await storeEmbeddings([
+		record({ id: "msg-1:0", chunkIndex: 0, contentHash: "hash-1" }),
+	]);
+
+	await storeEmbeddings([
+		record({ id: "msg-1:0", chunkIndex: 0, contentHash: "hash-grown" }),
+		record({ id: "msg-1:1", chunkIndex: 1, contentHash: "hash-grown" }),
+		record({ id: "msg-1:2", chunkIndex: 2, contentHash: "hash-grown" }),
+	]);
+
+	expect(await getEmbeddingsForChat("chat-1")).toHaveLength(3);
+});
+
+// The queue hands over whatever a batch produced, and that is empty whenever every message in
+// the pass was already indexed.
+test("storeEmbeddings accepts an empty batch without changing what is stored", async () => {
+	await storeEmbeddings([record()]);
+
+	await storeEmbeddings([]);
+
+	expect(await getEmbeddingsForChat("chat-1")).toHaveLength(1);
+});
+
 test("getOrCreateChat returns a row for a chat that has never been seen", async () => {
 	expect(await getOrCreateChat("chat-new")).toEqual({
 		chatId: "chat-new",

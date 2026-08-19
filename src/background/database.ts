@@ -42,10 +42,15 @@ export async function init(): Promise<void> {
 export async function storeEmbeddings(
 	records: EmbeddingRecord[],
 ): Promise<void> {
-	throw new Error("not implemented");
-}
+	const messageIds: string[] = [
+		...new Set(records.map((record) => record.messageId)),
+	];
 
-// commit
+	await db.transaction("rw", db.embeddings, async () => {
+		await db.embeddings.where("messageId").anyOf(messageIds).delete();
+		await db.embeddings.bulkPut(records);
+	});
+}
 
 // All usable records for one chat — the candidate set the whole search scores against. Drops any
 // record whose vector is not a Float32Array of EMBEDDING_DIM: one written under an old Matryoshka
