@@ -8,7 +8,7 @@ Chrome Extension (Manifest V3) that adds semantic search to claude.ai using Voya
 
 **Status:** Pre-implementation. The canonical design spec lives in [spec/STRUCTURE.md](spec/STRUCTURE.md) — every module, function signature, and architectural decision is documented there. Read it before writing code. No source code exists yet; `package.json`, `tsconfig.json`, and `manifest.json` still need to be created.
 
-**STRUCTURE.md is the single source of truth** for the file/function inventory and type contracts. Build toward it; do not invent parallel architecture. If the implementation needs a file, function, or signature it doesn't anticipate, STOP and raise it — don't silently deviate. Never edit STRUCTURE.md directly; surface the precise change (what to add/rename/remove, with signature) for the developer to apply.
+**STRUCTURE.md is the single source of truth** for the file/function inventory and type contracts. Build toward it; do not invent parallel architecture. If the implementation needs a file, function, or signature it doesn't anticipate, STOP and raise it — don't silently deviate. Editing STRUCTURE.md directly is allowed (developer-authorized, 2026-08-20), but never silently: name the precise change (what to add/rename/remove, with signature) and either ask first or flag it in the same reply. A spec edit the developer did not see is the failure mode this guards against.
 
 ## Scope (v1)
 
