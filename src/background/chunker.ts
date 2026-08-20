@@ -11,16 +11,15 @@ import type { Message, MessageChunk } from "../shared/types";
 const CHARS_PER_TOKEN = 4;
 const BLANK_LINE = "\n\n";
 
-// Approximate token count for a string, from its length in characters — roughly four per token.
-// Callers only ever compare it against a budget (MAX_TOKENS_PER_CHUNK, the batcher's per-request
-// cap), so it rounds up: a count under the true one lets an over-budget chunk or batch through.
+// Approximate tokens from character length, ~4 chars per token. Rounds up: callers only compare it
+// against a budget (MAX_TOKENS_PER_CHUNK, the batcher's per-request cap), and an undercount lets an
+// over-budget chunk or batch through.
 export function estimateTokenCount(text: string): number {
 	return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
-// Character offsets of the blank lines between paragraphs — the preferred cut, since one
-// paragraph is one thought. Each offset is the index where the text after the blank line begins,
-// the same convention findSentenceBoundaries uses.
+// Offsets where the text after each blank line begins — the preferred cut, one paragraph being one
+// thought. Same offset convention as findSentenceBoundaries.
 export function findParagraphBoundaries(text: string): number[] {
 	const paragraphBoundaries: number[] = [];
 	let nextIndex: number = 0;
@@ -37,25 +36,24 @@ export function findParagraphBoundaries(text: string): number[] {
 	return paragraphBoundaries;
 }
 
-// Character offsets one past a sentence-ending . ? or !, same convention as
-// findParagraphBoundaries. The fallback cut when a single paragraph is over budget by itself.
+// Offsets one past a sentence-ending . ? or !, same convention as findParagraphBoundaries. The
+// fallback cut when one paragraph is over budget by itself.
 export function findSentenceBoundaries(text: string): number[] {
 	return [...text.matchAll(/[.?!]\s+/g)].map(
 		(match) => match.index + match[0].length,
 	);
 }
 
-// How many tokens from the end of one piece splitAtSemanticBoundaries repeats at the start of the
-// next, derived from maxTokens and CHUNK_OVERLAP_RATIO. The repeat carries the lead-in across a
-// cut, so a thought running from one piece into the next is embedded whole in the second.
+// Tokens repeated from the end of one piece at the start of the next, from maxTokens *
+// CHUNK_OVERLAP_RATIO. The repeat carries the lead-in across a cut, so a thought running from one
+// piece into the next is embedded whole in the second.
 export function calculateOverlap(maxTokens: number): number {
 	return Math.floor(maxTokens * CHUNK_OVERLAP_RATIO);
 }
 
-// The text lying between consecutive boundaries, which is what the finders describe but do not
-// return — they give breaks only, so the two ends of the text are supplied here. A break already
-// sitting at text.length covers no characters, and that empty segment is dropped rather than
-// embedded.
+// The text lying between consecutive boundaries. The finders give breaks only, so both ends of the
+// text are supplied here. A break already at text.length covers no characters — that empty segment
+// is dropped, not embedded.
 function segmentsBetweenBoundaries(
 	text: string,
 	boundaries: number[],
@@ -77,11 +75,11 @@ function segmentsBetweenBoundaries(
 	return segments;
 }
 
-// Splits text into pieces each inside maxTokens, returning [text] unchanged when it already fits.
-// Budgets are tokens but boundaries are character offsets: measure each candidate piece with
-// estimateTokenCount, never convert a token count back into an offset. Pieces overlap by whole
-// paragraphs or sentences. A stretch with neither is cut at maxTokens * 4 characters, the last
-// resort and the only cut that can sever a word.
+// Splits text into pieces each inside maxTokens; [text] unchanged when it already fits. Budgets are
+// tokens but boundaries are character offsets — measure each candidate with estimateTokenCount,
+// never convert a token count back into an offset. Pieces overlap by whole paragraphs or sentences.
+// A stretch with neither is cut at maxTokens * 4 characters: last resort, and the only cut that can
+// sever a word.
 export function splitAtSemanticBoundaries(
 	text: string,
 	maxTokens: number,
@@ -158,9 +156,9 @@ export function splitAtSemanticBoundaries(
 	return pieces;
 }
 
-// One chunk out of two messages: the predecessor's text, then the short one's, because "yes, do
-// that" has no subject to embed alone. Every other field is the short message's own — a result
-// jumps to the message the user actually sent, not to the one before it.
+// One chunk out of two messages: the predecessor's text, then the short one's — "yes, do that" has
+// no subject to embed alone. Every other field is the short message's own, so a result jumps to the
+// message the user actually sent, not the one before it.
 export function bundleShortMessage(
 	message: Message,
 	predecessor: Message,
@@ -184,15 +182,15 @@ export function bundleShortMessage(
 	};
 }
 
-// True when the message's text is over MAX_TOKENS_PER_CHUNK, which is chunkMessage's signal to
-// split it. Assumes cleanText has run — filler counted here would split a message that fits.
+// True when the message is over MAX_TOKENS_PER_CHUNK — chunkMessage's signal to split it. Assumes
+// cleanText has run; filler counted here would split a message that fits.
 export function needsChunking(message: Message): boolean {
 	return estimateTokenCount(message.text) > MAX_TOKENS_PER_CHUNK;
 }
 
-// Returns chunkText behind a "User asked <context>. Claude responded:" prefix. Chunk 3 of an
-// answer carries no subject of its own; the anchor supplies one. context is cut to a single
-// sentence so the anchor cannot crowd out the chunk it introduces.
+// chunkText behind a "User asked <context>. Claude responded:" prefix. Chunk 3 of an answer carries
+// no subject of its own; the anchor supplies one. context is cut to one sentence so the anchor
+// cannot crowd out the chunk it introduces.
 export function prependContextAnchor(
 	chunkText: string,
 	context: string,
@@ -206,10 +204,10 @@ export function prependContextAnchor(
 	return `User asked ${firstSentenceOfContext} Claude responded:${BLANK_LINE}${chunkText}`;
 }
 
-// The entry point: one message in, the chunks that get embedded out, chunkIndex counting from 0
-// and every other field copied off the message. Three outcomes — under SHORT_MESSAGE_THRESHOLD it
-// is bundled with its predecessor, inside the budget it is a single chunk, over it is split and
-// anchored. predecessor is null for the chat's first message, which is never bundled.
+// Entry point: one message in, the chunks that get embedded out — chunkIndex from 0, every other
+// field copied off the message. Three outcomes: under SHORT_MESSAGE_THRESHOLD it bundles with its
+// predecessor, inside the budget it is a single chunk, over it is split and anchored. predecessor
+// is null for the chat's first message, which is never bundled.
 export function chunkMessage(
 	message: Message,
 	predecessor: Message | null,
