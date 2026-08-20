@@ -463,6 +463,22 @@ test("rerank posts the reranker model with the query and its candidates", async 
 	expect(payload.query).toBe("how do I cancel");
 });
 
+// rerank narrows the wire itself rather than handing VoyageRerankResponse outward, so unknown never
+// leaves the module and the caller cannot forget the parse step.
+test("rerank returns parsed results in the wire order", async () => {
+	installFetchFake([{ status: 200, body: rerankBody([0.9, 0.4]) }]);
+
+	const results = await rerank("how do I cancel", [
+		"cancelling is easy",
+		"unrelated",
+	]);
+
+	expect(results).toEqual([
+		{ index: 0, score: 0.9 },
+		{ index: 1, score: 0.4 },
+	]);
+});
+
 // 401 is a security failure, not a transient one — a second request only spends rate limit.
 test("a 401 surfaces ApiKeyError after exactly one request", async () => {
 	const calls = installFetchFake([

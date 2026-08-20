@@ -4,7 +4,7 @@ import {
 	VOYAGE_MODEL,
 	VOYAGE_RERANK_MODEL,
 } from "../shared/constants";
-import type { RerankResult, VoyageRerankResponse } from "../shared/types";
+import type { RerankResult } from "../shared/types";
 
 // Every Voyage AI call the extension makes — embeddings, reranking, key validation — goes through
 // this file, so a provider swap or a wire-shape fix is a single-file edit.
@@ -165,14 +165,15 @@ export async function embedQuery(text: string): Promise<Float32Array> {
 
 // commit
 
-// Scores the top-K candidates against the query with the cross-encoder reranker — the main quality
-// lever over raw cosine, and the reason a lite embedder suffices. Returns the wire body as-is; the
-// caller narrows it through parseRerankResponse. It cannot recover recall, since it only ever sees
-// what the similarity stage already surfaced.
+// Scores the candidates against the query with the cross-encoder reranker, returning {index, score}
+// pairs in Voyage's relevance order — the main quality lever over raw cosine, and the reason a lite
+// embedder suffices. Narrows the wire through parseRerankResponse and throws EmbeddingError on an
+// index that does not point into the candidates it was given, which only this function can check.
+// It cannot recover recall, seeing only what the similarity stage already surfaced.
 export async function rerank(
 	query: string,
 	candidates: string[],
-): Promise<VoyageRerankResponse> {
+): Promise<RerankResult[]> {
 	throw new Error("not implemented");
 }
 
