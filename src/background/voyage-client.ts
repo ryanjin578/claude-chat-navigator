@@ -5,6 +5,7 @@ import {
 	VOYAGE_RERANK_MODEL,
 } from "../shared/constants";
 import {
+	ApiKeyError,
 	EmbeddingError,
 	NetworkError,
 	RateLimitError,
@@ -32,6 +33,11 @@ const RERANK_PATH = "/rerank";
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_CEILING_MS = 60_000;
 const MAX_RETRY_ATTEMPTS = 4;
+
+// fetch has no default timeout, so a connection that opens and then goes quiet leaves the promise
+// pending forever and retryWithBackoff with no failure to act on. Generous by design — nothing in
+// this workload legitimately runs this long, and a false abort throws away a call Voyage billed.
+const REQUEST_TIMEOUT_MS = 30_000;
 
 // SECURITY: builds the only header that ever carries the API key. Returns the Authorization and
 // content-type pair every Voyage request sends; the key arrives from settings.getApiKey() (or, for
@@ -264,21 +270,77 @@ export async function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
 	throw lastError;
 }
 
+// Logs a failed Voyage call through handleApiError and rethrows it unchanged. The single exit
+// every failure in postToVoyage takes, so "written down exactly once before it leaves this
+// module" is a property of the file rather than a check repeated at each throw site.
+function logAndThrow(failure: VoyageError): never {
+	handleApiError(failure);
+	throw failure;
+}
+
 // SECURITY: the only fetch in the extension, and the only place the key meets the wire — every
 // public call goes through here (ratified 2026-08-19). Posts one JSON payload to
 // VOYAGE_API_URL + path with buildRequestHeaders(key), returning the response body parsed but
 // unvalidated — the caller's parser is the shape check. A failure leaves here only as a typed
-// error: 401/403 -> ApiKeyError, 429 -> RateLimitError carrying Retry-After as ms, 5xx and a
-// fetch that never lands -> NetworkError, every other non-2xx -> EmbeddingError.
+// error: 401/403 -> ApiKeyError, 429 -> RateLimitError carrying Retry-After as ms, 5xx and a fetch
+// that never lands or outruns REQUEST_TIMEOUT_MS -> NetworkError, every other non-2xx and a 2xx
+// body that will not parse as JSON -> EmbeddingError.
 async function postToVoyage(
 	path: string,
 	payload: object,
 	key: string,
 ): Promise<unknown> {
-	throw new Error("not implemented");
-}
+	let response: Response;
 
-// commit
+	try {
+		response = await fetch(`${VOYAGE_API_URL}${path}`, {
+			method: "POST",
+			headers: buildRequestHeaders(key),
+			body: JSON.stringify(payload),
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), // ceiling on request duration
+		});
+	} catch {
+		logAndThrow(new NetworkError("voyage request never completed"));
+	}
+
+	if (response.ok) {
+		try {
+			return await response.json();
+		} catch {
+			logAndThrow(
+				new EmbeddingError(
+					"voyage returned a body that is not json",
+					response.status,
+				),
+			);
+		}
+	} else {
+		const status = response.status;
+
+		if (isUnauthorized(status))
+			logAndThrow(new ApiKeyError("voyage rejected the api key", status));
+		else if (isRateLimited(status)) {
+			// ASSUMPTION: Voyage sends Retry-After as delta-seconds. HTTP also permits an
+			// HTTP-date, which parses to NaN here and falls back to the computed backoff.
+			const retryAfter = response.headers.get("retry-after");
+			const seconds = retryAfter === null ? 0 : Number.parseInt(retryAfter, 10);
+			const retryAfterMs =
+				Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+
+			logAndThrow(
+				new RateLimitError("voyage rate limit reached", retryAfterMs),
+			);
+		} else if (isServerError(status))
+			logAndThrow(new NetworkError("voyage returned a server error", status));
+		else
+			logAndThrow(
+				new EmbeddingError(
+					"voyage rejected the request as malformed or oversized",
+					status,
+				),
+			);
+	}
+}
 
 // Embeds chat text for storage with input_type "document", returning one vector per input in the
 // order the texts were given. The asymmetry is load-bearing: Voyage instructs the model differently

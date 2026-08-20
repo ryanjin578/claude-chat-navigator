@@ -85,6 +85,9 @@ type QueuedResponse = {
 	status: number;
 	body: unknown;
 	headers?: Record<string, string>;
+	// Sent verbatim instead of JSON.stringify(body), so a test can hand back a 200 that will not
+	// parse — the one failure a status code alone cannot express.
+	rawBody?: string;
 };
 
 type FetchCall = { url: string; init: RequestInit };
@@ -107,7 +110,7 @@ function installFetchFake(queued: QueuedResponse[]): FetchCall[] {
 			);
 		}
 
-		return new Response(JSON.stringify(next.body), {
+		return new Response(next.rawBody ?? JSON.stringify(next.body), {
 			status: next.status,
 			headers: next.headers ?? {},
 		});
@@ -832,6 +835,93 @@ test("validateApiKey throws on a network failure instead of answering false", as
 	await expect(validateApiKey(API_KEY)).rejects.toBeInstanceOf(NetworkError);
 });
 
+// fetch has no default timeout, so without a signal a connection that opens and goes quiet leaves
+// the promise pending forever — no rejection, no retry, and a search that never resolves. Asserting
+// the signal exists is what pins the wiring; firing it would need control over AbortSignal's timer.
+test("every request carries an abort signal so a hung connection cannot pend forever", async () => {
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	await embedQuery("how do I cancel");
+
+	const call = calls[0];
+
+	if (call === undefined) throw new Error("no request was made");
+
+	expect(call.init.signal).toBeInstanceOf(AbortSignal);
+});
+
+// A 200 is not a promise that the body is JSON — a proxy or gateway can return an error page with a
+// success status. The parse failure has to become the same terminal EmbeddingError a bad shape does,
+// since the identical body would fail the identical way on a retry.
+test("a 200 whose body is not JSON surfaces EmbeddingError after one request", async () => {
+	const calls = installFetchFake([
+		{ status: 200, body: null, rawBody: "<html>gateway error</html>" },
+	]);
+
+	await expect(embedQuery("how do I cancel")).rejects.toBeInstanceOf(
+		EmbeddingError,
+	);
+	expect(calls).toHaveLength(1);
+});
+
+// The unit conversion has nothing else pinning it: Retry-After is seconds on the wire and
+// RateLimitError wants milliseconds. Advancing exactly the computed backoff and finding the retry
+// has NOT fired is what separates "obeyed the header" from "used the computed wait" — and from
+// passing the status through as milliseconds, which would fire sooner still.
+test("a 429's Retry-After is read as seconds and waited in full", async () => {
+	vi.useFakeTimers();
+	const calls = installFetchFake([
+		{
+			status: 429,
+			body: { detail: "rate limited" },
+			headers: { "retry-after": "2" },
+		},
+		{ status: 200, body: embeddingBody(1) },
+	]);
+
+	const pending = embedQuery("how do I cancel");
+	const settled = expect(pending).resolves.toHaveLength(EMBEDDING_DIM);
+
+	await vi.advanceTimersByTimeAsync(calculateBackoffMs(0));
+	expect(calls).toHaveLength(1);
+
+	await vi.advanceTimersByTimeAsync(2_000);
+	await settled;
+
+	expect(calls).toHaveLength(2);
+});
+
+// A 5xx is Voyage's problem, not the request's, so the same bytes are worth sending again. Getting
+// this wrong is silent in the other direction: the call fails once and the user retypes a query
+// that would have worked.
+test("a 5xx retries and succeeds on the second attempt", async () => {
+	vi.useFakeTimers();
+	const calls = installFetchFake([
+		{ status: 503, body: { detail: "service unavailable" } },
+		{ status: 200, body: embeddingBody(1) },
+	]);
+
+	const pending = embedQuery("how do I cancel");
+	const settled = expect(pending).resolves.toHaveLength(EMBEDDING_DIM);
+
+	await vi.runAllTimersAsync();
+	await settled;
+
+	expect(calls).toHaveLength(2);
+});
+
+// The oversized-batch case from CLAUDE.md: a 400 means the request itself is wrong, so resending it
+// unchanged spends the free tier's 3 RPM to fail identically. The batcher splits; this layer stops.
+test("a 400 surfaces EmbeddingError after exactly one request", async () => {
+	const calls = installFetchFake([
+		{ status: 400, body: { detail: "too many tokens in batch" } },
+	]);
+
+	await expect(embedQuery("how do I cancel")).rejects.toBeInstanceOf(
+		EmbeddingError,
+	);
+	expect(calls).toHaveLength(1);
+});
 // SECURITY: the seam between this module and logger.ts. A Voyage failure is the most likely place
 // for a key to end up in a log line, so the scrub is pinned from this side too.
 test("a log line carrying the key is redacted before it reaches the console", () => {
