@@ -4,6 +4,7 @@ import {
 	VOYAGE_MODEL,
 	VOYAGE_RERANK_MODEL,
 } from "../shared/constants";
+import { EmbeddingError } from "../shared/errors";
 import type { RerankResult } from "../shared/types";
 
 // Every Voyage AI call the extension makes — embeddings, reranking, key validation — goes through
@@ -68,27 +69,124 @@ export function buildRerankPayload(
 	};
 }
 
-// commit
-
 // The trust boundary for the embeddings wire (ratified 2026-08-19): takes the parsed JSON as
 // unknown, validates the documented shape, and returns vectors ordered the way the caller sent its
 // texts, keyed off the response's index field rather than arrival order. Throws EmbeddingError on
 // a malformed body or a vector that is not EMBEDDING_DIM long — either means the Voyage contract
 // and this extension disagree, which is a bug to surface, not a value to store.
 export function parseEmbeddingResponse(response: unknown): Float32Array[] {
-	throw new Error("not implemented");
+	if (
+		typeof response !== "object" ||
+		response === null ||
+		!("data" in response)
+	)
+		throw new EmbeddingError(
+			"embeddings body is not an object with a data field",
+		);
+
+	if (!Array.isArray(response.data))
+		throw new EmbeddingError("embeddings data is not an array");
+
+	const data: unknown[] = response.data;
+	const embeddings: Float32Array[] = [];
+
+	for (const entry of data) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			!("embedding" in entry) ||
+			!("index" in entry)
+		)
+			throw new EmbeddingError(
+				"embeddings entry is not an object with embedding and index",
+			);
+
+		if (!Array.isArray(entry.embedding) || typeof entry.index !== "number")
+			throw new EmbeddingError(
+				"embeddings entry has a non-array embedding or a non-number index",
+			);
+
+		if (entry.embedding.length !== EMBEDDING_DIM)
+			throw new EmbeddingError(
+				`embedding vector is ${entry.embedding.length} long, not ${EMBEDDING_DIM}`,
+			);
+
+		if (
+			!Number.isInteger(entry.index) ||
+			entry.index < 0 ||
+			entry.index >= data.length
+		)
+			throw new EmbeddingError(
+				"embeddings entry index is not a whole number inside the response",
+			);
+
+		for (const component of entry.embedding) {
+			if (typeof component !== "number")
+				throw new EmbeddingError(
+					"embedding vector holds a non-number component",
+				);
+		}
+
+		if (embeddings[entry.index] !== undefined)
+			throw new EmbeddingError("embeddings response repeated an index");
+
+		embeddings[entry.index] = new Float32Array(entry.embedding);
+	}
+
+	return embeddings;
 }
 
 // The trust boundary for the rerank wire (ratified 2026-08-19): takes the parsed JSON as unknown,
 // validates it, and narrows to {index, score} pairs, where index points into the candidate array
-// that was sent and score is the wire's relevance_score. Throws EmbeddingError on a malformed
-// body. Voyage returns results sorted by relevance, so array order is rank order and nothing
-// downstream re-sorts.
+// that was sent and score is the wire's relevance_score. Throws EmbeddingError on a malformed body
+// or an index that is not a whole number at or above zero — rerank owns the upper bound, being the
+// only side that knows how many candidates went out. Voyage returns results sorted by relevance,
+// so array order is rank order and nothing downstream re-sorts.
 export function parseRerankResponse(response: unknown): RerankResult[] {
-	throw new Error("not implemented");
-}
+	if (
+		typeof response !== "object" ||
+		response === null ||
+		!("results" in response)
+	)
+		throw new EmbeddingError(
+			"rerank body is not an object with a results field",
+		);
 
-// commit
+	if (!Array.isArray(response.results))
+		throw new EmbeddingError("rerank results is not an array");
+
+	const results: unknown[] = response.results;
+	const ranked: RerankResult[] = [];
+
+	for (const entry of results) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			!("index" in entry) ||
+			!("relevance_score" in entry)
+		)
+			throw new EmbeddingError(
+				"rerank entry is not an object with index and relevance_score",
+			);
+
+		if (
+			typeof entry.index !== "number" ||
+			typeof entry.relevance_score !== "number"
+		)
+			throw new EmbeddingError(
+				"rerank entry has a non-number index or a non-number relevance_score",
+			);
+
+		if (!Number.isInteger(entry.index) || entry.index < 0)
+			throw new EmbeddingError(
+				"rerank entry index is not a whole number at or above zero",
+			);
+
+		ranked.push({ index: entry.index, score: entry.relevance_score });
+	}
+
+	return ranked;
+}
 
 // True for 401 and 403 — the key is missing, wrong, or not entitled. Terminal, not transient:
 // retrying a bad key only burns the rate limit, so this routes the user to fix their key instead.

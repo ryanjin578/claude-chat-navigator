@@ -175,6 +175,21 @@ function embeddingBody(count: number): VoyageEmbeddingResponse {
 	};
 }
 
+// The duplicate, out-of-range, and non-integer index cases all need a body whose indices are not
+// simply 0..n-1 — the one thing embeddingBody cannot express. Returns unknown because an invalid
+// index means the body is deliberately not a VoyageEmbeddingResponse.
+function bodyWithIndices(indices: number[]): unknown {
+	return {
+		object: "list",
+		data: indices.map((index, position) => ({
+			embedding: embedding(position),
+			index,
+		})),
+		model: VOYAGE_MODEL,
+		usage: { total_tokens: 8 },
+	};
+}
+
 function rerankBody(scores: number[]): VoyageRerankResponse {
 	return {
 		object: "list",
@@ -339,8 +354,146 @@ test("parseEmbeddingResponse throws EmbeddingError when a vector is the wrong le
 	expect(() => parseEmbeddingResponse(wrongDimension)).toThrow(EmbeddingError);
 });
 
+// Array.isArray narrows an unknown to any[], so the compiler cannot see a string sitting inside a
+// vector — and Float32Array would store it as NaN rather than throwing. The per-component check is
+// the only thing standing between a contaminated vector and the database.
+test("parseEmbeddingResponse throws EmbeddingError when a vector holds a non-number", () => {
+	const contaminated: unknown[] = embedding(0);
+	contaminated[7] = "not a number";
+
+	expect(() =>
+		parseEmbeddingResponse({
+			object: "list",
+			data: [{ embedding: contaminated, index: 0 }],
+			model: VOYAGE_MODEL,
+			usage: { total_tokens: 8 },
+		}),
+	).toThrow(EmbeddingError);
+});
+
+// NaN loses every comparison it takes part in, so the range check cannot catch it: without the
+// whole-number check it reaches the assignment and lands under a property named "NaN", leaving a
+// returned array that is one vector short with no error raised anywhere.
+test("parseEmbeddingResponse throws EmbeddingError on an index that is not a whole number", () => {
+	expect(() => parseEmbeddingResponse(bodyWithIndices([Number.NaN]))).toThrow(
+		EmbeddingError,
+	);
+	expect(() => parseEmbeddingResponse(bodyWithIndices([0, 1.5, 2]))).toThrow(
+		EmbeddingError,
+	);
+});
+
+// An index past the end would write a slot nobody asked for and silently lengthen the result.
+test("parseEmbeddingResponse throws EmbeddingError on an index outside the response", () => {
+	expect(() => parseEmbeddingResponse(bodyWithIndices([0, 2]))).toThrow(
+		EmbeddingError,
+	);
+	expect(() => parseEmbeddingResponse(bodyWithIndices([-1, 0]))).toThrow(
+		EmbeddingError,
+	);
+});
+
+// A repeated index means some other slot is never written, so the returned array would carry a hole
+// while its type promises a Float32Array at every position. Rejecting the repeat is what makes the
+// gap impossible rather than merely unlikely.
+test("parseEmbeddingResponse throws EmbeddingError when an index repeats", () => {
+	expect(() => parseEmbeddingResponse(bodyWithIndices([0, 0]))).toThrow(
+		EmbeddingError,
+	);
+});
+
+// An empty batch is a valid response, not a malformed one — the caller gets nothing back and moves
+// on, so this must not throw.
+test("parseEmbeddingResponse returns an empty array for an empty data list", () => {
+	expect(parseEmbeddingResponse(embeddingBody(0))).toEqual([]);
+});
+
 test("parseRerankResponse throws EmbeddingError on a body that is not the documented shape", () => {
 	expect(() => parseRerankResponse({ results: 7 })).toThrow(EmbeddingError);
+});
+
+// typeof null is "object", so the null check is a separate condition from the typeof one and a
+// body of null would otherwise reach the "results" test and throw a TypeError instead.
+test("parseRerankResponse throws EmbeddingError on a body that is not an object with results", () => {
+	expect(() => parseRerankResponse(null)).toThrow(EmbeddingError);
+	expect(() => parseRerankResponse("results")).toThrow(EmbeddingError);
+	expect(() => parseRerankResponse({ object: "list" })).toThrow(EmbeddingError);
+});
+
+// Array.isArray narrows an unknown to any[], so the compiler sees nothing wrong with a number or a
+// null sitting where a result belongs — the per-entry object check is the only thing catching it.
+test("parseRerankResponse throws EmbeddingError when an entry is not an object", () => {
+	expect(() => parseRerankResponse({ results: [7] })).toThrow(EmbeddingError);
+	expect(() => parseRerankResponse({ results: [null] })).toThrow(
+		EmbeddingError,
+	);
+});
+
+// A missing relevance_score would otherwise reach the score field as undefined and rank every
+// candidate identically, which is a silent wrong answer rather than a failed search.
+test("parseRerankResponse throws EmbeddingError when an entry is missing a field", () => {
+	expect(() => parseRerankResponse({ results: [{ index: 0 }] })).toThrow(
+		EmbeddingError,
+	);
+	expect(() =>
+		parseRerankResponse({ results: [{ relevance_score: 0.5 }] }),
+	).toThrow(EmbeddingError);
+});
+
+// The same any[] hole one level down: a string score compares as a string against the threshold
+// and a string index cannot address the candidate array rerank sent.
+test("parseRerankResponse throws EmbeddingError when a field is the wrong type", () => {
+	expect(() =>
+		parseRerankResponse({ results: [{ index: 0, relevance_score: "0.91" }] }),
+	).toThrow(EmbeddingError);
+	expect(() =>
+		parseRerankResponse({ results: [{ index: "0", relevance_score: 0.91 }] }),
+	).toThrow(EmbeddingError);
+});
+
+// NaN loses every comparison it takes part in, so a range check alone cannot catch it, and a
+// negative index reads off the front of the candidate array as undefined rather than throwing.
+// Neither is a number rerank's upper-bound check would reject, so this is the only guard on them.
+test("parseRerankResponse throws EmbeddingError on an index that is not a whole number at or above zero", () => {
+	expect(() =>
+		parseRerankResponse({ results: [{ index: -1, relevance_score: 0.91 }] }),
+	).toThrow(EmbeddingError);
+	expect(() =>
+		parseRerankResponse({
+			results: [{ index: Number.NaN, relevance_score: 0.91 }],
+		}),
+	).toThrow(EmbeddingError);
+	expect(() =>
+		parseRerankResponse({ results: [{ index: 1.5, relevance_score: 0.91 }] }),
+	).toThrow(EmbeddingError);
+});
+
+// Voyage returns document only when the request asks for it, and nothing downstream reads it —
+// RerankResult is two fields, and copying the wire entry through would smuggle in a third.
+test("parseRerankResponse keeps only index and score", () => {
+	const withDocument: VoyageRerankResponse = {
+		object: "list",
+		results: [{ index: 0, relevance_score: 0.91, document: "the chunk text" }],
+		model: VOYAGE_RERANK_MODEL,
+		usage: { total_tokens: 12 },
+	};
+
+	expect(parseRerankResponse(withDocument)).toEqual([
+		{ index: 0, score: 0.91 },
+	]);
+});
+
+// A query whose candidates all fell below the threshold is a valid empty response, not a malformed
+// body — search shows "no results" and must not surface an error.
+test("parseRerankResponse returns an empty array for an empty results list", () => {
+	const empty: VoyageRerankResponse = {
+		object: "list",
+		results: [],
+		model: VOYAGE_RERANK_MODEL,
+		usage: { total_tokens: 4 },
+	};
+
+	expect(parseRerankResponse(empty)).toEqual([]);
 });
 
 test("isUnauthorized covers 401 and 403 only", () => {
