@@ -1,10 +1,9 @@
 // Strips packaging off message text so what gets embedded is what the message means.
 // Runs before chunker.ts; pure string in, string out.
 
-// The phrases that count as filler. Each matches only at the start of the text and only when it
-// ends at punctuation — that punctuation is what makes a phrase detachable, and without it
-// "Great question about X" is filler and loses its subject. Every alternative is
-// spelled out so a match can never reach past the phrase.
+// The filler phrases. Anchored to the start, and required to end at punctuation — that punctuation
+// is what makes a phrase detachable; without it "Great question about X" loses its subject. Every
+// alternative spelled out so a match can never reach past the phrase.
 const fillerPhrasePatterns: readonly RegExp[] = [
 	/^\s*(?:that['’]s a )?(?:great|good|excellent|interesting) question[!.:,]\s*/i,
 	/^\s*(?:great|good|nice) catch[!.:,]\s*/i,
@@ -24,7 +23,7 @@ const fillerPhrasePatterns: readonly RegExp[] = [
 	/^\s*sorry about that[!.:]\s*/i,
 ];
 
-// Removes filler from the front of the text, including stacked phrases
+// Strips leading filler, including stacked phrases.
 export function stripFillerPhrases(text: string): string {
 	let strippedText: string = text;
 	let previous: string = strippedText;
@@ -39,8 +38,8 @@ export function stripFillerPhrases(text: string): string {
 	return strippedText;
 }
 
-// Makes whitespace consistent without changing structure. Every newline in the middle survives
-// because chunker splits on the blank line between paragraphs.
+// Consistent whitespace, unchanged structure. Mid-text newlines survive — chunker splits on the
+// blank line between paragraphs.
 export function normalizeWhitespace(text: string): string {
 	return text
 		.replace(/[ \t\u00a0]+/g, " ") // covers spaces, tabs, and nbsps
@@ -50,9 +49,9 @@ export function normalizeWhitespace(text: string): string {
 		.trim();
 }
 
-// The entry point: one message's raw text in, the text that actually gets embedded out. Whitespace
-// is normalised first so the filler patterns only ever meet ordinary spaces — a &nbsp; inside
-// "Great question" defeats them otherwise. Returns "" when a message is nothing but filler.
+// Entry point: one message's raw text in, the text that gets embedded out. Whitespace first, so the
+// filler patterns only ever meet ordinary spaces — a &nbsp; inside "Great question" defeats them
+// otherwise. "" when a message is nothing but filler.
 export function cleanText(text: string): string {
 	return stripFillerPhrases(normalizeWhitespace(text));
 }
