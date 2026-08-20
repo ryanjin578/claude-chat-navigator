@@ -117,13 +117,13 @@ export async function getStorageStats(): Promise<{
 	count: number;
 	bytes: number;
 }> {
-	const storedEmbeddings = await db.embeddings.toArray();
-	const count = storedEmbeddings.length;
+	let count = 0;
 	let bytes = 0;
 
-	for (const embedding of storedEmbeddings) {
+	await db.embeddings.each((embedding) => {
+		count += 1;
 		bytes += estimateRecordSize(embedding);
-	}
+	});
 
 	return {
 		count,
