@@ -24,6 +24,7 @@ import {
 	calculateBackoffMs,
 	embedDocuments,
 	embedQuery,
+	handleApiError,
 	isRateLimited,
 	isServerError,
 	isUnauthorized,
@@ -212,6 +213,7 @@ beforeEach(async () => {
 afterEach(() => {
 	globalThis.fetch = realFetch;
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 });
 
 // SECURITY: the key belongs in exactly one place on the wire.
@@ -523,6 +525,61 @@ test("shouldRetry is true for transient failures and false for terminal ones", (
 	expect(shouldRetry(new NetworkError("connection reset"))).toBe(true);
 	expect(shouldRetry(new ApiKeyError("invalid key"))).toBe(false);
 	expect(shouldRetry(new EmbeddingError("batch too large"))).toBe(false);
+});
+
+// SECURITY: the whole point of routing failures through one logger call. Only the class name and
+// the status reach the console — a NetworkError's message can carry the request body, and the body
+// carries chat text.
+test("handleApiError logs the error name and status and nothing else", () => {
+	const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+	handleApiError(new NetworkError("connection reset", 503));
+
+	expect(consoleError).toHaveBeenCalledTimes(1);
+	expect(consoleError.mock.calls[0]).toEqual([
+		"[ERROR] Voyage request failed",
+		{ errorName: "NetworkError", status: 503 },
+	]);
+});
+
+// SECURITY: logger.ts guards context against its allowlist but cannot protect the message argument,
+// so this pins the rule from the calling side: the error's own message never becomes that argument.
+test("handleApiError keeps the failed call's message out of the console", () => {
+	const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+	const plantedText = "how do I get the observer to stop firing mid-stream";
+
+	handleApiError(
+		new NetworkError(`sent Bearer ${API_KEY} for "${plantedText}"`, 500),
+	);
+
+	const logged = JSON.stringify(consoleError.mock.calls);
+	expect(logged).not.toContain(API_KEY);
+	expect(logged).not.toContain(plantedText);
+});
+
+// RateLimitError fixes its own status, so 429 is logged without postToVoyage supplying one.
+test("handleApiError logs 429 for a rate-limit error given no status", () => {
+	const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+	handleApiError(new RateLimitError("rate limited", 1_000));
+
+	expect(consoleError.mock.calls[0]?.[1]).toEqual({
+		errorName: "RateLimitError",
+		status: 429,
+	});
+});
+
+// A shape failure has no HTTP response behind it, so the status stays undefined rather than being
+// invented from the error class.
+test("handleApiError logs no status for a failure with no response behind it", () => {
+	const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+	handleApiError(new EmbeddingError("embeddings data is not an array"));
+
+	expect(consoleError.mock.calls[0]?.[1]).toEqual({
+		errorName: "EmbeddingError",
+		status: undefined,
+	});
 });
 
 test("calculateBackoffMs doubles with each attempt", () => {

@@ -4,7 +4,13 @@ import {
 	VOYAGE_MODEL,
 	VOYAGE_RERANK_MODEL,
 } from "../shared/constants";
-import { EmbeddingError } from "../shared/errors";
+import {
+	EmbeddingError,
+	NetworkError,
+	RateLimitError,
+	VoyageError,
+} from "../shared/errors";
+import { log } from "../shared/logger";
 import type { RerankResult } from "../shared/types";
 
 // Every Voyage AI call the extension makes — embeddings, reranking, key validation — goes through
@@ -191,19 +197,19 @@ export function parseRerankResponse(response: unknown): RerankResult[] {
 // True for 401 and 403 — the key is missing, wrong, or not entitled. Terminal, not transient:
 // retrying a bad key only burns the rate limit, so this routes the user to fix their key instead.
 export function isUnauthorized(status: number): boolean {
-	throw new Error("not implemented");
+	return status === 401 || status === 403;
 }
 
 // True for 429 only — the free tier's 3 RPM / 10K TPM ceiling. The one status whose response
 // carries a Retry-After worth more than the computed backoff.
 export function isRateLimited(status: number): boolean {
-	throw new Error("not implemented");
+	return status === 429;
 }
 
 // True for 5xx — Voyage's problem rather than the request's, so it is worth sending again
 // unchanged. Every non-429 4xx is terminal: the same request would fail the same way.
 export function isServerError(status: number): boolean {
-	throw new Error("not implemented");
+	return status >= 500 && status < 600;
 }
 
 // The retry predicate for every Voyage call: true for RateLimitError and NetworkError (a 429, a
@@ -211,7 +217,7 @@ export function isServerError(status: number): boolean {
 // a malformed or oversized batch). Both naive defaults are bugs — retry-only-429 hard-fails a
 // recoverable 503, and retry-on-anything spins forever on a bad key.
 export function shouldRetry(error: Error): boolean {
-	throw new Error("not implemented");
+	return error instanceof RateLimitError || error instanceof NetworkError;
 }
 
 // SECURITY: the one place a failed Voyage call is written down. Logs the error's name and the
@@ -220,10 +226,9 @@ export function shouldRetry(error: Error): boolean {
 // 2026-08-19: this is the logging half only; the retry decision belongs to shouldRetry, and a
 // void return could not carry one anyway.)
 export function handleApiError(error: Error): void {
-	throw new Error("not implemented");
+	const status = error instanceof VoyageError ? error.status : undefined;
+	log("error", "Voyage request failed", { errorName: error.name, status });
 }
-
-// commit
 
 // The wait before retry number `attempt`, counting from 0: BACKOFF_BASE_MS doubled per attempt and
 // clamped at BACKOFF_CEILING_MS. Deterministic, with no jitter — one browser makes one Voyage
