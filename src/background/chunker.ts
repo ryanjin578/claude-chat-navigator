@@ -258,5 +258,3 @@ export function chunkMessage(
 
 	return chunkedMessage;
 }
-
-// commit
