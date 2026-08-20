@@ -157,7 +157,7 @@ Wraps all Voyage AI API interactions. Abstracted so switching providers only tou
 **Key functions**
 - `embedDocuments(texts: string[]): Promise<Float32Array[]>` — embeds an array of message texts with input_type: document
 - `embedQuery(text: string): Promise<Float32Array>` — embeds a single search query with input_type: query
-- `rerank(query: string, candidates: string[]): Promise<VoyageRerankResponse>` — calls the Voyage rerank endpoint with the query and top-K candidates
+- `rerank(query: string, candidates: string[]): Promise<RerankResult[]>` — calls the Voyage rerank endpoint with the query and top-K candidates, narrowed through `parseRerankResponse`. Throws `EmbeddingError` on an index outside the candidate array. Array order is rank order.
 - `handleApiError(error: Error): void` — logs a failed Voyage call with scrubbed context (error name and status only). Logging half only — the retry decision belongs to `shouldRetry`, and surfacing to the caller's boundary.
 - `retryWithBackoff<T>(fn: () => Promise<T>): Promise<T>` — wraps any request with exponential backoff and configurable retry count
 - `validateApiKey(key: string): Promise<boolean>` — sends a minimal one-word embedding call to confirm the key is active. Used by both onboarding and options. Single source of truth for key validation.
