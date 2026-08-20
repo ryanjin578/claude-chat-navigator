@@ -2,9 +2,9 @@ import Dexie, { type EntityTable } from "dexie";
 import { DB_VERSION, EMBEDDING_DIM } from "../shared/constants";
 import type { ChatMetadata, EmbeddingRecord } from "../shared/types";
 
-// The persistence layer: every embedding the extension has ever paid Voyage for lives here, and
-// nothing else in the codebase opens IndexedDB. Two stores — the vectors themselves, and per-chat
-// metadata recording when a chat was last indexed.
+// The persistence layer: every embedding the extension has paid Voyage for lives here, and nothing
+// else in the codebase opens IndexedDB. Two stores — the vectors, and per-chat metadata recording
+// when a chat was last indexed.
 
 const DB_NAME = "claude-chat-navigator";
 
@@ -15,10 +15,10 @@ const db = new Dexie(DB_NAME) as Dexie & {
 	chats: EntityTable<ChatMetadata, "chatId">;
 };
 
-// Declares the object stores and their indices for every version up to DB_VERSION. Indices are the
-// query plan in one place: chatId drives search, messageId drives per-message lookup, and the
-// compound [messageId+contentHash] is what lets isMessageIndexed answer from keys alone. The vector
-// is stored but never indexed — an index on it would be meaningless and enormous.
+// Declares the object stores and their indices for every version up to DB_VERSION. The indices are
+// the query plan in one place: chatId drives search, messageId per-message lookup, and the compound
+// [messageId+contentHash] is what lets isMessageIndexed answer from keys alone. The vector is
+// stored but never indexed — an index on it would be meaningless and enormous.
 export function defineSchema(): void {
 	db.version(DB_VERSION).stores({
 		embeddings: "id, chatId, messageId, [messageId+contentHash]",
@@ -26,9 +26,9 @@ export function defineSchema(): void {
 	});
 }
 
-// Opens the connection, applying any pending upgrade, and asks the browser for durable storage so
-// the index is not evicted under disk pressure. Call once before any other function here. A denied
-// persist() is not a failure — the data is merely evictable — but a failed open is.
+// Opens the connection, applying any pending upgrade, and asks for durable storage so the index is
+// not evicted under disk pressure. Call once before anything else here. A denied persist() is not a
+// failure — the data is merely evictable — but a failed open is.
 export async function init(): Promise<void> {
 	if (db.isOpen()) return;
 
@@ -37,10 +37,10 @@ export async function init(): Promise<void> {
 	await navigator.storage?.persist();
 }
 
-// Writes a batch in one transaction, deleting every existing chunk of each batched message before
-// putting the new ones — replace-by-id alone would strand stale trailing chunks when an edited
-// message re-chunks to fewer pieces. One transaction so a half-written batch cannot leave a
-// message whose chunks disagree about its content hash.
+// Writes a batch in one transaction, deleting each batched message's existing chunks before putting
+// the new ones — replace-by-id alone strands stale trailing chunks when an edited message re-chunks
+// to fewer pieces. One transaction, so a half-written batch cannot leave a message whose chunks
+// disagree about its content hash.
 export async function storeEmbeddings(
 	records: EmbeddingRecord[],
 ): Promise<void> {
@@ -56,8 +56,8 @@ export async function storeEmbeddings(
 
 // All usable records for one chat — the candidate set the whole search scores against. Drops any
 // record whose vector is not a Float32Array of EMBEDDING_DIM: one written under an old Matryoshka
-// dimension is schema-valid but scores as garbage, and dropping it just means the message
-// re-indexes. Empty for a chat never indexed — expected absence, not an error.
+// dimension is schema-valid but scores as garbage, and dropping it just re-indexes the message.
+// Empty for a chat never indexed — expected absence, not an error.
 export async function getEmbeddingsForChat(
 	chatId: string,
 ): Promise<EmbeddingRecord[]> {
@@ -68,10 +68,10 @@ export async function getEmbeddingsForChat(
 	);
 }
 
-// True when this message is already stored at exactly this content hash — the check the indexing
-// queue runs before spending an API call, so a hash mismatch means the message was edited and must
-// be re-embedded. PERFORMANCE CONTRACT: answers from the [messageId+contentHash] index alone and
-// must never load a record, or every skipped message pays the cost of deserialising vectors.
+// True when the message is already stored at exactly this content hash — the indexing queue's check
+// before spending an API call, so a mismatch means the message was edited and must be re-embedded.
+// PERFORMANCE CONTRACT: answers from the [messageId+contentHash] index alone and must never load a
+// record, or every skipped message pays the cost of deserialising vectors.
 export async function isMessageIndexed(
 	messageId: string,
 	contentHash: string,
@@ -84,8 +84,8 @@ export async function isMessageIndexed(
 	);
 }
 
-// The chat's metadata row, created with lastIndexedAt 0 if this is the first time the chat is seen.
-// Always returns a row so callers never branch on absence.
+// The chat's metadata row, lastIndexedAt 0 the first time a chat is seen. Always returns a row, so
+// callers never branch on absence.
 export async function getOrCreateChat(chatId: string): Promise<ChatMetadata> {
 	const lastIndexed = (await db.chats.get(chatId))?.lastIndexedAt;
 
@@ -104,16 +104,15 @@ export async function markChatIndexed(
 	await db.chats.put({ chatId, lastIndexedAt: timestamp });
 }
 
-// Empties both stores. This is the options page's clearIndex — it destroys embeddings only, and
-// must leave chrome.storage.local alone so the API key and settings survive.
+// Empties both stores — the options page's clearIndex. Embeddings only: chrome.storage.local is left
+// alone so the API key and settings survive.
 export async function clearAll(): Promise<void> {
 	await db.chats.clear();
 	await db.embeddings.clear();
 }
 
-// How many records are stored and roughly how many bytes they occupy, for the options page's
-// storage display. Approximate by design: the browser's real on-disk cost includes index overhead
-// this cannot see.
+// Record count and rough byte total, for the options page's storage display. Approximate by design:
+// the browser's real on-disk cost includes index overhead this cannot see.
 export async function getStorageStats(): Promise<{
 	count: number;
 	bytes: number;
@@ -132,15 +131,15 @@ export async function getStorageStats(): Promise<{
 	};
 }
 
-// Rough byte cost of one record — the vector's byteLength plus its text at two bytes per character.
-// The vector dominates by an order of magnitude, so the string estimate does not need to be exact.
+// Rough byte cost of one record: vector byteLength plus text at two bytes per character. The vector
+// dominates by an order of magnitude, so the string estimate need not be exact.
 export function estimateRecordSize(record: EmbeddingRecord): number {
 	return record.vector.byteLength + BYTES_PER_CHAR * record.text.length;
 }
 
-// Applies the data changes a schema upgrade needs beyond what defineSchema's store declarations do
-// on their own — reshaping or discarding rows that an older version wrote. At DB_VERSION 1 there is
-// no earlier version to come from, so this returns immediately; each future bump adds one step.
+// The data changes a schema upgrade needs beyond defineSchema's store declarations — reshaping or
+// discarding rows an older version wrote. At DB_VERSION 1 there is no earlier version to come from,
+// so this returns immediately; each future bump adds one step.
 export async function runMigrations(currentVersion: number): Promise<void> {
 	return;
 }
