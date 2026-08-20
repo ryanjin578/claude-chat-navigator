@@ -420,10 +420,10 @@ Non-cryptographic hashing for content change detection.
 ---
 
 ### `errors.ts`
-Custom typed error classes for branching error handling across the codebase.
+Custom typed error classes for branching error handling across the codebase. The four raised by Voyage calls extend `VoyageError`, which carries the HTTP status the call came back with — `undefined` when there was no response to take one from. `StorageError` and `DatabaseError` extend `Error` directly.
 
 Named exports (no functions):
-`ApiKeyError` · `RateLimitError` · `NetworkError` · `StorageError` · `EmbeddingError` · `DatabaseError`
+`VoyageError` · `ApiKeyError` · `RateLimitError` · `NetworkError` · `StorageError` · `EmbeddingError` · `DatabaseError`
 
 ---
 
