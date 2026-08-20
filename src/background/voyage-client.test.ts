@@ -207,6 +207,14 @@ test("buildRequestHeaders carries the key in an Authorization bearer header", ()
 	expect(headers.get("content-type")).toContain("application/json");
 });
 
+// SECURITY: the key-bearing request must not grow a header nobody reviewed. Headers normalises the
+// names to lowercase and sorts them, so this pins the exact set rather than the spelling.
+test("buildRequestHeaders sends those two headers and nothing else", () => {
+	const headers = new Headers(buildRequestHeaders(API_KEY));
+
+	expect([...headers.keys()]).toEqual(["authorization", "content-type"]);
+});
+
 test("buildEmbeddingPayload names the embedding model and pins the output dimension", () => {
 	expect(buildEmbeddingPayload(["hello"], "document")).toMatchObject({
 		model: VOYAGE_MODEL,
@@ -220,12 +228,50 @@ test("buildEmbeddingPayload passes the caller's input_type through untouched", (
 	});
 });
 
+// "input" is Voyage's name for the list, and the one field name here that cannot be guessed from
+// the parameter list. Order is load-bearing too: parseEmbeddingResponse restores the caller's
+// ordering from the response index, which only lines up if the texts went out in this order.
+test("buildEmbeddingPayload sends the texts as input, in the order given", () => {
+	expect(buildEmbeddingPayload(["first", "second"], "document")).toMatchObject({
+		input: ["first", "second"],
+	});
+});
+
+test("buildEmbeddingPayload sends those four fields and nothing else", () => {
+	const payload = buildEmbeddingPayload(["hello"], "document");
+
+	expect(Object.keys(payload).sort()).toEqual([
+		"input",
+		"input_type",
+		"model",
+		"output_dimension",
+	]);
+});
+
 // The two model lines are a separate family. Passing the embedder as the reranker fails the call.
 test("buildRerankPayload names the reranker model and never the embedding model", () => {
 	const payload = buildRerankPayload("how do I cancel", ["a", "b"]);
 
 	expect(payload).toMatchObject({ model: VOYAGE_RERANK_MODEL });
 	expect(JSON.stringify(payload)).not.toContain(VOYAGE_MODEL);
+});
+
+// "documents" is Voyage's name for the candidate list, and the parameter it comes from is called
+// something else — the one field name here that a reader cannot infer from the signature. Order is
+// load-bearing: the response's index points into this array, and rerank rejects one out of bounds.
+test("buildRerankPayload sends the query and candidates under Voyage's names, in order", () => {
+	expect(
+		buildRerankPayload("how do I cancel", ["first", "second"]),
+	).toMatchObject({
+		query: "how do I cancel",
+		documents: ["first", "second"],
+	});
+});
+
+test("buildRerankPayload sends those three fields and nothing else", () => {
+	const payload = buildRerankPayload("how do I cancel", ["a", "b"]);
+
+	expect(Object.keys(payload).sort()).toEqual(["documents", "model", "query"]);
 });
 
 test("parseEmbeddingResponse returns one EMBEDDING_DIM vector per input", () => {

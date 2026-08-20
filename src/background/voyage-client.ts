@@ -30,7 +30,10 @@ const MAX_RETRY_ATTEMPTS = 4;
 // content-type pair every Voyage request sends; the key arrives from settings.getApiKey() (or, for
 // validateApiKey, from the user's own input) and leaves this module only inside this header.
 export function buildRequestHeaders(key: string): Record<string, string> {
-	throw new Error("not implemented");
+	return {
+		Authorization: `Bearer ${key}`,
+		"Content-Type": "application/json",
+	};
 }
 
 // The body of an embeddings request: the texts, VOYAGE_MODEL, the caller's input_type, and
@@ -43,7 +46,12 @@ export function buildEmbeddingPayload(
 	texts: string[],
 	inputType: string,
 ): object {
-	throw new Error("not implemented");
+	return {
+		input: texts,
+		model: VOYAGE_MODEL,
+		input_type: inputType,
+		output_dimension: EMBEDDING_DIM,
+	};
 }
 
 // The body of a rerank request: the query, the candidate texts, and VOYAGE_RERANK_MODEL. The model
@@ -53,7 +61,11 @@ export function buildRerankPayload(
 	query: string,
 	candidates: string[],
 ): object {
-	throw new Error("not implemented");
+	return {
+		query,
+		documents: candidates,
+		model: VOYAGE_RERANK_MODEL,
+	};
 }
 
 // commit
