@@ -234,7 +234,7 @@ export function handleApiError(error: Error): void {
 // clamped at BACKOFF_CEILING_MS. Deterministic, with no jitter — one browser makes one Voyage
 // request at a time here, so there is no thundering herd to spread out.
 export function calculateBackoffMs(attempt: number): number {
-	throw new Error("not implemented");
+	return Math.min(BACKOFF_BASE_MS * 2 ** attempt, BACKOFF_CEILING_MS);
 }
 
 // Runs fn, retrying while shouldRetry calls the failure transient, up to MAX_RETRY_ATTEMPTS. Waits
@@ -242,10 +242,27 @@ export function calculateBackoffMs(attempt: number): number {
 // terminal error is rethrown on the spot and a spent budget rethrows the last one, so this never
 // loops unbounded and never swallows — the caller's boundary still sees every failure.
 export async function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
-	throw new Error("not implemented");
-}
+	let lastError: Error | undefined;
 
-// commit
+	for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt++) {
+		try {
+			return await fn();
+		} catch (error) {
+			if (!(error instanceof Error) || !shouldRetry(error)) throw error;
+
+			lastError = error;
+			if (attempt === MAX_RETRY_ATTEMPTS - 1) break;
+
+			const waitMs =
+				error instanceof RateLimitError && error.retryAfterMs > 0
+					? error.retryAfterMs
+					: calculateBackoffMs(attempt);
+			await new Promise((resolve) => setTimeout(resolve, waitMs));
+		}
+	}
+
+	throw lastError;
+}
 
 // SECURITY: the only fetch in the extension, and the only place the key meets the wire — every
 // public call goes through here (ratified 2026-08-19). Posts one JSON payload to

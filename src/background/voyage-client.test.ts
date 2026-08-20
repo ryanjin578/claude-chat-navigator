@@ -644,6 +644,28 @@ test("retryWithBackoff gives up after a bounded number of attempts", async () =>
 	expect(attempts).toBeLessThanOrEqual(10);
 });
 
+// The one rule in the header with nothing asserting it: a 429 that named its own wait is obeyed
+// instead of the computed backoff, which is far shorter on the first retry.
+test("retryWithBackoff waits the Retry-After a 429 supplied, not the computed backoff", async () => {
+	vi.useFakeTimers();
+	let attempts = 0;
+
+	const pending = retryWithBackoff(async () => {
+		attempts++;
+		if (attempts === 1) throw new RateLimitError("rate limited", 30_000);
+		return "embedded";
+	});
+	const settled = expect(pending).resolves.toBe("embedded");
+
+	await vi.advanceTimersByTimeAsync(calculateBackoffMs(0));
+	expect(attempts).toBe(1);
+
+	await vi.advanceTimersByTimeAsync(30_000);
+	await settled;
+
+	expect(attempts).toBe(2);
+});
+
 // The assertion that cannot be skipped: a swapped input_type degrades every search silently, with
 // no error anywhere to trace it back to.
 test("embedDocuments sends input_type document", async () => {
