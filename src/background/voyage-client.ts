@@ -310,8 +310,9 @@ async function postToVoyage(
 		if (isUnauthorized(status))
 			logAndThrow(new ApiKeyError("voyage rejected the api key", status));
 		else if (isRateLimited(status)) {
-			// ASSUMPTION: Voyage sends Retry-After as delta-seconds. HTTP also permits an
-			// HTTP-date, which parses to NaN here and falls back to the computed backoff.
+			// Voyage sends no Retry-After on a 429 (verified 2026-08-20), so this reads null and the
+			// computed backoff is what actually runs. Kept for the day one appears: delta-seconds is
+			// used as sent, an HTTP-date parses to NaN and falls back.
 			const retryAfter = response.headers.get("retry-after");
 			const seconds = retryAfter === null ? 0 : Number.parseInt(retryAfter, 10);
 			const retryAfterMs =
