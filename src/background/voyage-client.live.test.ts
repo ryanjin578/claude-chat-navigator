@@ -5,6 +5,7 @@ import {
 	VOYAGE_MODEL,
 } from "../shared/constants";
 import { setApiKey } from "./settings";
+import { cosineSimilarity } from "./similarity";
 import {
 	buildRequestHeaders,
 	embedDocuments,
@@ -31,7 +32,7 @@ const live = test.skipIf(LIVE_KEY === "");
 // Free tier is 3 RPM, and the hook paces tests, not requests — so a test making two calls is what
 // actually blows the budget (2026-08-20: four 429s in the asymmetry test). 45s between tests plus
 // the same gap between that test's own two calls keeps every 60s window at two requests. The cost
-// is wall time: about four and a half minutes for six tests. A paid key needs none of this.
+// is wall time: about six minutes for seven tests. A paid key needs none of this.
 const PACE_MS = 45_000;
 const HOOK_TIMEOUT_MS = 60_000;
 const TEST_TIMEOUT_MS = 90_000;
@@ -191,6 +192,37 @@ live(
 		const queryVector = await embedQuery(text);
 
 		expect(Array.from(documentVector)).not.toEqual(Array.from(queryVector));
+	},
+	TEST_TIMEOUT_MS,
+);
+
+// parseEmbeddingResponse keys each vector off the response's index rather than arrival order, and
+// every other probe here sends a single text, which cannot exercise that at all. Two texts with the
+// query matching the second one: if Voyage ever returned entries in an order that did not match
+// their index, the filler's vector would land at position 1 and score as the closer match. The one
+// silent failure in this module — a mismatch stores every chunk under a neighbour's meaning and
+// raises nothing.
+live(
+	"a multi-text embedding keeps each vector paired to its own text",
+	async () => {
+		const filler = "The weather in Toronto is cold through January.";
+		const text = "how do I cancel my subscription";
+
+		const documentVectors = await embedDocuments([filler, text]);
+		const fillerVector = documentVectors[0];
+		const documentVector = documentVectors[1];
+
+		if (fillerVector === undefined || documentVector === undefined) {
+			throw new Error("embedDocuments returned fewer vectors than texts");
+		}
+
+		await new Promise((resolve) => setTimeout(resolve, PACE_MS));
+
+		const queryVector = await embedQuery(text);
+
+		expect(cosineSimilarity(documentVector, queryVector)).toBeGreaterThan(
+			cosineSimilarity(fillerVector, queryVector),
+		);
 	},
 	TEST_TIMEOUT_MS,
 );
