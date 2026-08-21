@@ -679,12 +679,70 @@ test("embedDocuments sends input_type document", async () => {
 	expect(payloadOf(calls, 0).input_type).toBe("document");
 });
 
+// The seam the builder's own tests cannot reach: embedDocuments must hand the builder the texts it
+// was given, unchanged and in order. A request carrying the right count of wrong strings passes
+// every other embedDocuments test, and stores each chunk under a neighbour's meaning.
+test("embedDocuments sends its own texts as input, in the order given", async () => {
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(2) }]);
+
+	await embedDocuments(["first message", "second message"]);
+
+	expect(payloadOf(calls, 0).input).toEqual([
+		"first message",
+		"second message",
+	]);
+});
+
+// The sibling of embedQuery's no-key assertion. The guard is written once per public call, so
+// embedQuery's version holds nothing in place here.
+test("embedDocuments throws ApiKeyError without calling fetch when no key is stored", async () => {
+	stored.clear();
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	await expect(embedDocuments(["first"])).rejects.toBeInstanceOf(ApiKeyError);
+	expect(calls).toHaveLength(0);
+});
+
 test("embedQuery sends input_type query", async () => {
 	const calls = installFetchFake([{ status: 200, body: embeddingBody(1) }]);
 
 	await embedQuery("how do I cancel my plan");
 
 	expect(payloadOf(calls, 0).input_type).toBe("query");
+});
+
+// buildEmbeddingPayload takes a list, so the one query has to be wrapped on the way in. A request
+// posting a different string entirely passes every other embedQuery test.
+test("embedQuery sends its own text as a one-element input list", async () => {
+	const calls = installFetchFake([{ status: 200, body: embeddingBody(1) }]);
+
+	await embedQuery("how do I cancel my plan");
+
+	expect(payloadOf(calls, 0).input).toEqual(["how do I cancel my plan"]);
+});
+
+// Two entries in a response to one text is contrived, and that is the point: with one entry every
+// index returns the same vector, so nothing distinguishes taking the first from taking the last.
+// The expected side is round-tripped through Float32Array because the body's doubles lose
+// precision on the way into one.
+test("embedQuery returns the vector at index 0", async () => {
+	installFetchFake([{ status: 200, body: embeddingBody(2) }]);
+
+	const vector = await embedQuery("how do I cancel my plan");
+
+	expect(Array.from(vector)).toEqual(
+		Array.from(new Float32Array(embedding(0))),
+	);
+});
+
+// A 200 whose data list is empty parses cleanly and only fails at the point something reads the
+// vector — so embedQuery is the last place it can be named rather than surfacing as undefined.
+test("embedQuery throws EmbeddingError when the response holds no vector", async () => {
+	installFetchFake([{ status: 200, body: embeddingBody(0) }]);
+
+	await expect(embedQuery("how do I cancel")).rejects.toBeInstanceOf(
+		EmbeddingError,
+	);
 });
 
 test("embedDocuments returns one vector per text", async () => {

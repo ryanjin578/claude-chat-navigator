@@ -13,6 +13,7 @@ import {
 } from "../shared/errors";
 import { log } from "../shared/logger";
 import type { RerankResult } from "../shared/types";
+import { getApiKey } from "./settings";
 
 // Every Voyage AI call the extension makes — embeddings, reranking, key validation — goes through
 // this file, so a provider swap or a wire-shape fix is a single-file edit.
@@ -347,17 +348,44 @@ async function postToVoyage(
 // for documents than for queries, and the wrong type degrades every later search silently instead
 // of failing. Throws ApiKeyError when no key is stored; the caller batches within the API caps.
 export async function embedDocuments(texts: string[]): Promise<Float32Array[]> {
-	throw new Error("not implemented");
+	const apiKey = await getApiKey();
+
+	if (apiKey === null) throw new ApiKeyError("no api key stored");
+
+	const response = await retryWithBackoff(() =>
+		postToVoyage(
+			EMBEDDINGS_PATH,
+			buildEmbeddingPayload(texts, "document"),
+			apiKey,
+		),
+	);
+
+	return parseEmbeddingResponse(response);
 }
 
 // Embeds one search query with input_type "query" — the other half of the asymmetry, and the only
 // embedding call a search makes. Throws ApiKeyError when no key is stored. The query cache sits in
 // front of this function rather than inside it, so every call that reaches here is a paid request.
 export async function embedQuery(text: string): Promise<Float32Array> {
-	throw new Error("not implemented");
-}
+	const apiKey = await getApiKey();
 
-// commit
+	if (apiKey === null) throw new ApiKeyError("no api key stored");
+
+	const response = await retryWithBackoff(() =>
+		postToVoyage(
+			EMBEDDINGS_PATH,
+			buildEmbeddingPayload([text], "query"),
+			apiKey,
+		),
+	);
+	const vectors = parseEmbeddingResponse(response);
+
+	if (vectors[0] === undefined) {
+		throw new EmbeddingError("voyage returned no embedding for the query");
+	}
+
+	return vectors[0];
+}
 
 // Scores the candidates against the query with the cross-encoder reranker, returning {index, score}
 // pairs in Voyage's relevance order — the main quality lever over raw cosine, and the reason a lite
