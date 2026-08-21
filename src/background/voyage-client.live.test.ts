@@ -29,11 +29,12 @@ declare const process: { env: Record<string, string | undefined> };
 const LIVE_KEY = process.env.VOYAGE_API_KEY ?? "";
 const live = test.skipIf(LIVE_KEY === "");
 
-// Free tier is 3 RPM, and the hook paces tests, not requests — so a test making two calls is what
-// actually blows the budget (2026-08-20: four 429s in the asymmetry test). 45s between tests plus
-// the same gap between that test's own two calls keeps every 60s window at two requests. The cost
-// is wall time: about six minutes for seven tests. A paid key needs none of this.
-const PACE_MS = 45_000;
+// Pacing exists only for the free tier's 3 RPM, and 45_000 is the value a free key needs. The hook
+// paces tests, not requests, and two tests make two calls each — so the same gap is applied inside
+// those as well, or four requests land in one 60s window (2026-08-20: four 429s, and Voyage sends
+// no Retry-After to recover with). 0 is correct on a paid key: limits attach to the organization
+// rather than the key, so a replacement key keeps them.
+const PACE_MS = 0;
 const HOOK_TIMEOUT_MS = 60_000;
 const TEST_TIMEOUT_MS = 90_000;
 
