@@ -17,32 +17,32 @@ import { getApiKey } from "./settings";
 
 // Every Voyage AI call the extension makes — embeddings, reranking, key validation — goes through
 // this file, so a provider swap or a wire-shape fix is a single-file edit.
-// SECURITY: the only outbound network destination in the extension is VOYAGE_API_URL, and the API
-// key exists here only as an argument on its way into an Authorization header. It is never logged,
-// never placed in a payload or URL, and never stored — settings.ts owns storage.
+// SECURITY: VOYAGE_API_URL is the extension's only outbound destination, and the API key exists
+// here only as an argument on its way into an Authorization header. Never logged, never in a
+// payload or URL, never stored — settings.ts owns storage.
 
-// A failed call reaches the rest of the extension only as one of the typed errors in
-// shared/errors: postToVoyage owns the status mapping, shouldRetry reads the class rather than
-// the status, and retryWithBackoff acts on it — the retry rule lives in one place.
+// A failed call reaches the rest of the extension only as a typed error from shared/errors:
+// postToVoyage owns the status mapping, shouldRetry reads the class rather than the status, and
+// retryWithBackoff acts on it — the retry rule lives in one place.
 
 const EMBEDDINGS_PATH = "/embeddings";
 const RERANK_PATH = "/rerank";
 
-// Free tier is 3 RPM and 10K TPM, so a doubling wait from one second reaches the ~20s a rate-limit
-// window actually costs by the third attempt. The ceiling stops it growing past a minute, and the
-// attempt cap is what makes "retryable" bounded rather than a loop.
+// Free tier is 3 RPM and 10K TPM, so doubling from one second reaches the ~20s a rate-limit window
+// actually costs by the third attempt. The ceiling caps growth at a minute; the attempt cap is what
+// makes "retryable" bounded rather than a loop.
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_CEILING_MS = 60_000;
 const MAX_RETRY_ATTEMPTS = 4;
 
-// fetch has no default timeout, so a connection that opens and then goes quiet leaves the promise
-// pending forever and retryWithBackoff with no failure to act on. Generous by design — nothing in
-// this workload legitimately runs this long, and a false abort throws away a call Voyage billed.
+// fetch has no default timeout, so a connection that opens then goes quiet pends forever and leaves
+// retryWithBackoff nothing to act on. Generous by design — nothing here legitimately runs this
+// long, and a false abort throws away a call Voyage already billed.
 const REQUEST_TIMEOUT_MS = 30_000;
 
-// SECURITY: builds the only header that ever carries the API key. Returns the Authorization and
-// content-type pair every Voyage request sends; the key arrives from settings.getApiKey() (or, for
-// validateApiKey, from the user's own input) and leaves this module only inside this header.
+// SECURITY: builds the only header that ever carries the API key — the Authorization and
+// content-type pair every Voyage request sends. The key arrives from settings.getApiKey(), or from
+// the user's own input for validateApiKey, and leaves this module only inside this header.
 export function buildRequestHeaders(key: string): Record<string, string> {
 	return {
 		Authorization: `Bearer ${key}`,
@@ -51,11 +51,11 @@ export function buildRequestHeaders(key: string): Record<string, string> {
 }
 
 // The body of an embeddings request: the texts, VOYAGE_MODEL, the caller's input_type, and
-// output_dimension pinned to EMBEDDING_DIM. Sending the dimension is what makes a re-tuned
-// EMBEDDING_DIM travel to the API instead of quietly returning 1024-long vectors that the database
-// then drops as stale-dimension junk.
-// ASSUMPTION: "output_dimension" is the wire name for the Matryoshka choice — confirm against
-// Voyage's docs before implementing.
+// output_dimension pinned to EMBEDDING_DIM. Sending the dimension is what carries a re-tuned
+// EMBEDDING_DIM to the API; omit it and Voyage returns 1024-long vectors the database drops as
+// stale-dimension junk.
+// ASSUMPTION: "output_dimension" is the wire name for the Matryoshka choice. The live probe
+// confirms Voyage honours the field; the name is still unconfirmed against the docs.
 export function buildEmbeddingPayload(
 	texts: string[],
 	inputType: string,
@@ -68,9 +68,9 @@ export function buildEmbeddingPayload(
 	};
 }
 
-// The body of a rerank request: the query, the candidate texts, and VOYAGE_RERANK_MODEL. The model
-// here is the reranker family and never VOYAGE_MODEL — an embedding model is not a valid reranker
-// and the call fails outright.
+// The body of a rerank request: query, candidate texts under Voyage's "documents", and
+// VOYAGE_RERANK_MODEL. The model is always the reranker family, never VOYAGE_MODEL — an embedding
+// model is not a valid reranker and the call fails outright.
 export function buildRerankPayload(
 	query: string,
 	candidates: string[],
@@ -82,11 +82,11 @@ export function buildRerankPayload(
 	};
 }
 
-// The trust boundary for the embeddings wire (ratified 2026-08-19): takes the parsed JSON as
-// unknown, validates the documented shape, and returns vectors ordered the way the caller sent its
-// texts, keyed off the response's index field rather than arrival order. Throws EmbeddingError on
-// a malformed body or a vector that is not EMBEDDING_DIM long — either means the Voyage contract
-// and this extension disagree, which is a bug to surface, not a value to store.
+// The embeddings wire's trust boundary: takes parsed JSON as unknown, validates the documented
+// shape, returns vectors in the order the caller sent its texts — keyed off the response's index
+// field, not arrival order. Throws EmbeddingError on a malformed body or a vector that is not
+// EMBEDDING_DIM long; either means Voyage's contract and this extension disagree, which is a bug to
+// surface rather than a value to store.
 export function parseEmbeddingResponse(response: unknown): Float32Array[] {
 	if (
 		typeof response !== "object" ||
@@ -149,12 +149,11 @@ export function parseEmbeddingResponse(response: unknown): Float32Array[] {
 	return embeddings;
 }
 
-// The trust boundary for the rerank wire (ratified 2026-08-19): takes the parsed JSON as unknown,
-// validates it, and narrows to {index, score} pairs, where index points into the candidate array
-// that was sent and score is the wire's relevance_score. Throws EmbeddingError on a malformed body
-// or an index that is not a whole number at or above zero — rerank owns the upper bound, being the
-// only side that knows how many candidates went out. Voyage returns results sorted by relevance,
-// so array order is rank order and nothing downstream re-sorts.
+// The rerank wire's trust boundary: takes parsed JSON as unknown, narrows to {index, score} pairs
+// where index points into the candidate array that was sent and score is the wire's
+// relevance_score. Throws EmbeddingError on a malformed body or an index below zero — rerank owns
+// the upper bound, being the only side that knows how many candidates went out. Voyage sorts by
+// relevance, so array order is rank order and nothing downstream re-sorts.
 export function parseRerankResponse(response: unknown): RerankResult[] {
 	if (
 		typeof response !== "object" ||
@@ -201,53 +200,45 @@ export function parseRerankResponse(response: unknown): RerankResult[] {
 	return ranked;
 }
 
-// True for 401 and 403 — the key is missing, wrong, or not entitled. Terminal, not transient:
-// retrying a bad key only burns the rate limit, so this routes the user to fix their key instead.
+// 403 counts: an entitlement failure is a key problem, not a request problem.
 export function isUnauthorized(status: number): boolean {
 	return status === 401 || status === 403;
 }
 
-// True for 429 only — the free tier's 3 RPM / 10K TPM ceiling. The one status whose response
-// carries a Retry-After worth more than the computed backoff.
 export function isRateLimited(status: number): boolean {
 	return status === 429;
 }
 
-// True for 5xx — Voyage's problem rather than the request's, so it is worth sending again
-// unchanged. Every non-429 4xx is terminal: the same request would fail the same way.
 export function isServerError(status: number): boolean {
 	return status >= 500 && status < 600;
 }
 
-// The retry predicate for every Voyage call: true for RateLimitError and NetworkError (a 429, a
-// 5xx, or a connection that never landed), false for ApiKeyError and EmbeddingError (a bad key, or
-// a malformed or oversized batch). Both naive defaults are bugs — retry-only-429 hard-fails a
-// recoverable 503, and retry-on-anything spins forever on a bad key.
+// The retry predicate for every Voyage call: true for RateLimitError and NetworkError (429, 5xx, or
+// a connection that never landed), false for ApiKeyError and EmbeddingError (bad key, malformed or
+// oversized batch). Both naive defaults are bugs — retry-only-429 hard-fails a recoverable 503,
+// retry-on-anything spins forever on a bad key.
 export function shouldRetry(error: Error): boolean {
 	return error instanceof RateLimitError || error instanceof NetworkError;
 }
 
-// SECURITY: the one place a failed Voyage call is written down. Logs the error's name and the
-// status through logger.log and nothing else — a raw network error can carry the Authorization
-// header or the request body, so the error object itself never reaches a console. (Ratified
-// 2026-08-19: this is the logging half only; the retry decision belongs to shouldRetry, and a
-// void return could not carry one anyway.)
+// SECURITY: the one place a failed Voyage call is written down. Logs the error's name and status
+// through logger.log and nothing else — a raw network error can carry the Authorization header or
+// the request body, so the error object itself never reaches a console. Logging half only; the
+// retry decision is shouldRetry's.
 export function handleApiError(error: Error): void {
 	const status = error instanceof VoyageError ? error.status : undefined;
 	log("error", "Voyage request failed", { errorName: error.name, status });
 }
 
-// The wait before retry number `attempt`, counting from 0: BACKOFF_BASE_MS doubled per attempt and
-// clamped at BACKOFF_CEILING_MS. Deterministic, with no jitter — one browser makes one Voyage
-// request at a time here, so there is no thundering herd to spread out.
+// Wait before retry `attempt`, counting from 0: BACKOFF_BASE_MS doubled per attempt, clamped at
+// BACKOFF_CEILING_MS. No jitter — one browser, one request at a time, no herd to spread.
 export function calculateBackoffMs(attempt: number): number {
 	return Math.min(BACKOFF_BASE_MS * 2 ** attempt, BACKOFF_CEILING_MS);
 }
 
 // Runs fn, retrying while shouldRetry calls the failure transient, up to MAX_RETRY_ATTEMPTS. Waits
-// the error's own retryAfterMs when a 429 supplied one, otherwise calculateBackoffMs(attempt). A
-// terminal error is rethrown on the spot and a spent budget rethrows the last one, so this never
-// loops unbounded and never swallows — the caller's boundary still sees every failure.
+// the error's own retryAfterMs when a 429 supplied one, else calculateBackoffMs(attempt). Terminal
+// errors rethrow on the spot, a spent budget rethrows the last — never unbounded, never swallowed.
 export async function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
 	let lastError: Error | undefined;
 
@@ -271,21 +262,21 @@ export async function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
 	throw lastError;
 }
 
-// Logs a failed Voyage call through handleApiError and rethrows it unchanged. The single exit
-// every failure in postToVoyage takes, so "written down exactly once before it leaves this
-// module" is a property of the file rather than a check repeated at each throw site.
+// Logs a failed call through handleApiError, then rethrows it unchanged. The single exit for every
+// failure postToVoyage produces, so "logged exactly once before leaving this module" is a property
+// of the file rather than a check repeated at each throw site.
 function logAndThrow(failure: VoyageError): never {
 	handleApiError(failure);
 	throw failure;
 }
 
 // SECURITY: the only fetch in the extension, and the only place the key meets the wire — every
-// public call goes through here (ratified 2026-08-19). Posts one JSON payload to
-// VOYAGE_API_URL + path with buildRequestHeaders(key), returning the response body parsed but
-// unvalidated — the caller's parser is the shape check. A failure leaves here only as a typed
-// error: 401/403 -> ApiKeyError, 429 -> RateLimitError carrying Retry-After as ms, 5xx and a fetch
-// that never lands or outruns REQUEST_TIMEOUT_MS -> NetworkError, every other non-2xx and a 2xx
-// body that will not parse as JSON -> EmbeddingError.
+// public call routes through here. Posts one JSON payload to VOYAGE_API_URL + path with
+// buildRequestHeaders(key); returns the body parsed but unvalidated, since the caller's parser is
+// the shape check. Failures leave only as typed errors: 401/403 -> ApiKeyError, 429 ->
+// RateLimitError carrying Retry-After as ms, 5xx and a fetch that never lands or outruns
+// REQUEST_TIMEOUT_MS -> NetworkError, every other non-2xx and a 2xx body that will not parse as
+// JSON -> EmbeddingError.
 async function postToVoyage(
 	path: string,
 	payload: object,
@@ -343,10 +334,10 @@ async function postToVoyage(
 	}
 }
 
-// Embeds chat text for storage with input_type "document", returning one vector per input in the
-// order the texts were given. The asymmetry is load-bearing: Voyage instructs the model differently
-// for documents than for queries, and the wrong type degrades every later search silently instead
-// of failing. Throws ApiKeyError when no key is stored; the caller batches within the API caps.
+// Embeds chat text for storage with input_type "document". One vector per input, in the order the
+// texts were given. The asymmetry is load-bearing: Voyage instructs the model differently for
+// documents than for queries, and the wrong type degrades every later search silently rather than
+// failing. Throws ApiKeyError with no key stored; the caller batches within the API caps.
 export async function embedDocuments(texts: string[]): Promise<Float32Array[]> {
 	const apiKey = await getApiKey();
 
@@ -364,8 +355,8 @@ export async function embedDocuments(texts: string[]): Promise<Float32Array[]> {
 }
 
 // Embeds one search query with input_type "query" — the other half of the asymmetry, and the only
-// embedding call a search makes. Throws ApiKeyError when no key is stored. The query cache sits in
-// front of this function rather than inside it, so every call that reaches here is a paid request.
+// embedding call a search makes. Throws ApiKeyError with no key stored, EmbeddingError when Voyage
+// returns no vector. query-cache sits in front of this, never inside, so every call here is billed.
 export async function embedQuery(text: string): Promise<Float32Array> {
 	const apiKey = await getApiKey();
 
@@ -387,11 +378,11 @@ export async function embedQuery(text: string): Promise<Float32Array> {
 	return vectors[0];
 }
 
-// Scores the candidates against the query with the cross-encoder reranker, returning {index, score}
-// pairs in Voyage's relevance order — the main quality lever over raw cosine, and the reason a lite
-// embedder suffices. Narrows the wire through parseRerankResponse and throws EmbeddingError on an
-// index that does not point into the candidates it was given, which only this function can check.
-// It cannot recover recall, seeing only what the similarity stage already surfaced.
+// Scores the candidates against the query with the cross-encoder reranker. Returns {index, score}
+// in Voyage's relevance order — the main quality lever over raw cosine, and why a lite embedder
+// suffices. Throws EmbeddingError on an index outside the candidates it sent: parseRerankResponse
+// never saw them, and once this returns they are gone, so this is the only place that check exists.
+// Cannot recover recall — it sees only what the similarity stage already surfaced.
 export async function rerank(
 	query: string,
 	candidates: string[],
@@ -416,12 +407,12 @@ export async function rerank(
 	return results;
 }
 
-// SECURITY: takes the key as an argument instead of reading storage — onboarding validates a key
-// that is not stored yet, and nothing here writes one.
+// SECURITY: takes the key as an argument, never from storage — onboarding validates a key that is
+// not stored yet, and nothing here writes one.
 // True when a minimal embedding call succeeds on the supplied key, false when Voyage rejects it.
-// The single source of truth both onboarding and options call, so neither grows its own test call.
-// Not retried, and a network failure throws rather than returning false — that is "unknown", not
-// "bad key", and telling users their working key is invalid is the worse answer.
+// Single source of truth for onboarding and options both, so neither grows its own test call. Not
+// retried — a rejected key is terminal, and on 3 RPM a retry spends the window the user needs to
+// retype. Every other failure throws: "could not find out" is not "bad key".
 export async function validateApiKey(key: string): Promise<boolean> {
 	try {
 		await postToVoyage(
