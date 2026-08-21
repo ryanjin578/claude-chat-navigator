@@ -28,11 +28,12 @@ declare const process: { env: Record<string, string | undefined> };
 const LIVE_KEY = process.env.VOYAGE_API_KEY ?? "";
 const live = test.skipIf(LIVE_KEY === "");
 
-// Free tier is 3 RPM, so back-to-back tests would 429 on validateApiKey, which deliberately does
-// not retry. One request every 21s keeps the file roughly inside the budget; retryWithBackoff
-// absorbs the rest for the calls that do retry. A paid key does not need the wait.
-const PACE_MS = 21_000;
-const HOOK_TIMEOUT_MS = 30_000;
+// Free tier is 3 RPM, and the hook paces tests, not requests — so a test making two calls is what
+// actually blows the budget (2026-08-20: four 429s in the asymmetry test). 45s between tests plus
+// the same gap between that test's own two calls keeps every 60s window at two requests. The cost
+// is wall time: about four and a half minutes for six tests. A paid key needs none of this.
+const PACE_MS = 45_000;
+const HOOK_TIMEOUT_MS = 60_000;
 const TEST_TIMEOUT_MS = 90_000;
 
 // A dimension that is not EMBEDDING_DIM and not Voyage's 1024 default — the difference is the whole
@@ -184,6 +185,8 @@ live(
 		if (documentVector === undefined) {
 			throw new Error("embedDocuments returned nothing");
 		}
+
+		await new Promise((resolve) => setTimeout(resolve, PACE_MS));
 
 		const queryVector = await embedQuery(text);
 

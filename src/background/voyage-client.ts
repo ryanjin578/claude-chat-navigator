@@ -158,16 +158,14 @@ export function parseRerankResponse(response: unknown): RerankResult[] {
 	if (
 		typeof response !== "object" ||
 		response === null ||
-		!("results" in response)
+		!("data" in response)
 	)
-		throw new EmbeddingError(
-			"rerank body is not an object with a results field",
-		);
+		throw new EmbeddingError("rerank body is not an object with a data field");
 
-	if (!Array.isArray(response.results))
-		throw new EmbeddingError("rerank results is not an array");
+	if (!Array.isArray(response.data))
+		throw new EmbeddingError("rerank data is not an array");
 
-	const results: unknown[] = response.results;
+	const results: unknown[] = response.data;
 	const ranked: RerankResult[] = [];
 
 	for (const entry of results) {

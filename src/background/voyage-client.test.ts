@@ -197,7 +197,7 @@ function bodyWithIndices(indices: number[]): unknown {
 function rerankBody(scores: number[]): VoyageRerankResponse {
 	return {
 		object: "list",
-		results: scores.map((score, index) => ({
+		data: scores.map((score, index) => ({
 			index,
 			relevance_score: score,
 		})),
@@ -326,7 +326,7 @@ test("parseEmbeddingResponse restores the order the texts were sent in", () => {
 test("parseRerankResponse maps relevance_score to score and keeps the wire's rank order", () => {
 	const preSorted: VoyageRerankResponse = {
 		object: "list",
-		results: [
+		data: [
 			{ index: 3, relevance_score: 0.91 },
 			{ index: 0, relevance_score: 0.42 },
 		],
@@ -414,34 +414,32 @@ test("parseEmbeddingResponse returns an empty array for an empty data list", () 
 });
 
 test("parseRerankResponse throws EmbeddingError on a body that is not the documented shape", () => {
-	expect(() => parseRerankResponse({ results: 7 })).toThrow(EmbeddingError);
+	expect(() => parseRerankResponse({ data: 7 })).toThrow(EmbeddingError);
 });
 
 // typeof null is "object", so the null check is a separate condition from the typeof one and a
-// body of null would otherwise reach the "results" test and throw a TypeError instead.
-test("parseRerankResponse throws EmbeddingError on a body that is not an object with results", () => {
+// body of null would otherwise reach the "data" test and throw a TypeError instead.
+test("parseRerankResponse throws EmbeddingError on a body that is not an object with data", () => {
 	expect(() => parseRerankResponse(null)).toThrow(EmbeddingError);
-	expect(() => parseRerankResponse("results")).toThrow(EmbeddingError);
+	expect(() => parseRerankResponse("data")).toThrow(EmbeddingError);
 	expect(() => parseRerankResponse({ object: "list" })).toThrow(EmbeddingError);
 });
 
 // Array.isArray narrows an unknown to any[], so the compiler sees nothing wrong with a number or a
 // null sitting where a result belongs — the per-entry object check is the only thing catching it.
 test("parseRerankResponse throws EmbeddingError when an entry is not an object", () => {
-	expect(() => parseRerankResponse({ results: [7] })).toThrow(EmbeddingError);
-	expect(() => parseRerankResponse({ results: [null] })).toThrow(
-		EmbeddingError,
-	);
+	expect(() => parseRerankResponse({ data: [7] })).toThrow(EmbeddingError);
+	expect(() => parseRerankResponse({ data: [null] })).toThrow(EmbeddingError);
 });
 
 // A missing relevance_score would otherwise reach the score field as undefined and rank every
 // candidate identically, which is a silent wrong answer rather than a failed search.
 test("parseRerankResponse throws EmbeddingError when an entry is missing a field", () => {
-	expect(() => parseRerankResponse({ results: [{ index: 0 }] })).toThrow(
+	expect(() => parseRerankResponse({ data: [{ index: 0 }] })).toThrow(
 		EmbeddingError,
 	);
 	expect(() =>
-		parseRerankResponse({ results: [{ relevance_score: 0.5 }] }),
+		parseRerankResponse({ data: [{ relevance_score: 0.5 }] }),
 	).toThrow(EmbeddingError);
 });
 
@@ -449,10 +447,10 @@ test("parseRerankResponse throws EmbeddingError when an entry is missing a field
 // and a string index cannot address the candidate array rerank sent.
 test("parseRerankResponse throws EmbeddingError when a field is the wrong type", () => {
 	expect(() =>
-		parseRerankResponse({ results: [{ index: 0, relevance_score: "0.91" }] }),
+		parseRerankResponse({ data: [{ index: 0, relevance_score: "0.91" }] }),
 	).toThrow(EmbeddingError);
 	expect(() =>
-		parseRerankResponse({ results: [{ index: "0", relevance_score: 0.91 }] }),
+		parseRerankResponse({ data: [{ index: "0", relevance_score: 0.91 }] }),
 	).toThrow(EmbeddingError);
 });
 
@@ -461,15 +459,15 @@ test("parseRerankResponse throws EmbeddingError when a field is the wrong type",
 // Neither is a number rerank's upper-bound check would reject, so this is the only guard on them.
 test("parseRerankResponse throws EmbeddingError on an index that is not a whole number at or above zero", () => {
 	expect(() =>
-		parseRerankResponse({ results: [{ index: -1, relevance_score: 0.91 }] }),
+		parseRerankResponse({ data: [{ index: -1, relevance_score: 0.91 }] }),
 	).toThrow(EmbeddingError);
 	expect(() =>
 		parseRerankResponse({
-			results: [{ index: Number.NaN, relevance_score: 0.91 }],
+			data: [{ index: Number.NaN, relevance_score: 0.91 }],
 		}),
 	).toThrow(EmbeddingError);
 	expect(() =>
-		parseRerankResponse({ results: [{ index: 1.5, relevance_score: 0.91 }] }),
+		parseRerankResponse({ data: [{ index: 1.5, relevance_score: 0.91 }] }),
 	).toThrow(EmbeddingError);
 });
 
@@ -478,7 +476,7 @@ test("parseRerankResponse throws EmbeddingError on an index that is not a whole 
 test("parseRerankResponse keeps only index and score", () => {
 	const withDocument: VoyageRerankResponse = {
 		object: "list",
-		results: [{ index: 0, relevance_score: 0.91, document: "the chunk text" }],
+		data: [{ index: 0, relevance_score: 0.91, document: "the chunk text" }],
 		model: VOYAGE_RERANK_MODEL,
 		usage: { total_tokens: 12 },
 	};
@@ -490,10 +488,10 @@ test("parseRerankResponse keeps only index and score", () => {
 
 // A query whose candidates all fell below the threshold is a valid empty response, not a malformed
 // body — search shows "no results" and must not surface an error.
-test("parseRerankResponse returns an empty array for an empty results list", () => {
+test("parseRerankResponse returns an empty array for an empty data list", () => {
 	const empty: VoyageRerankResponse = {
 		object: "list",
-		results: [],
+		data: [],
 		model: VOYAGE_RERANK_MODEL,
 		usage: { total_tokens: 4 },
 	};
@@ -828,7 +826,7 @@ test("rerank throws EmbeddingError on an index past the candidates it sent", asy
 			status: 200,
 			body: {
 				object: "list",
-				results: [{ index: 7, relevance_score: 0.9 }],
+				data: [{ index: 7, relevance_score: 0.9 }],
 				model: VOYAGE_RERANK_MODEL,
 				usage: { total_tokens: 12 },
 			},

@@ -69,7 +69,7 @@ export interface VoyageEmbeddingResponse {
 
 export interface VoyageRerankResponse {
 	object: "list";
-	results: Array<{ index: number; relevance_score: number; document?: string }>;
+	data: Array<{ index: number; relevance_score: number; document?: string }>;
 	model: string;
 	usage: { total_tokens: number };
 }
