@@ -800,6 +800,49 @@ test("rerank posts the reranker model with the query and its candidates", async 
 	expect(payload.query).toBe("how do I cancel");
 });
 
+// The host test above pins the origin only, so a rerank payload posted to /embeddings passes it.
+// Voyage answers that with a 400, which surfaces as "malformed or oversized" and sends the reader
+// hunting through the payload rather than the URL.
+test("rerank posts to the rerank path", async () => {
+	const calls = installFetchFake([{ status: 200, body: rerankBody([0.9]) }]);
+
+	await rerank("how do I cancel", ["cancelling is easy"]);
+
+	const call = calls[0];
+
+	if (call === undefined) throw new Error("no request was made");
+
+	expect(call.url).toBe(`${VOYAGE_API_URL}/rerank`);
+});
+
+// The seam buildRerankPayload's own test cannot reach: it pins that "documents" carries whatever
+// list it is handed, not that rerank hands it the caller's. A request with the right count of wrong
+// candidates scores the wrong text and returns indices into an array nobody sent.
+test("rerank sends its own candidates as documents, in order", async () => {
+	const calls = installFetchFake([
+		{ status: 200, body: rerankBody([0.9, 0.4]) },
+	]);
+
+	await rerank("how do I cancel", ["cancelling is easy", "unrelated"]);
+
+	expect(payloadOf(calls, 0).documents).toEqual([
+		"cancelling is easy",
+		"unrelated",
+	]);
+});
+
+// The guard is written once per public call, so embedQuery's and embedDocuments' versions hold
+// nothing in place here.
+test("rerank throws ApiKeyError without calling fetch when no key is stored", async () => {
+	stored.clear();
+	const calls = installFetchFake([{ status: 200, body: rerankBody([0.9]) }]);
+
+	await expect(
+		rerank("how do I cancel", ["cancelling is easy"]),
+	).rejects.toBeInstanceOf(ApiKeyError);
+	expect(calls).toHaveLength(0);
+});
+
 // rerank narrows the wire itself rather than handing VoyageRerankResponse outward, so unknown never
 // leaves the module and the caller cannot forget the parse step.
 test("rerank returns parsed results in the wire order", async () => {
