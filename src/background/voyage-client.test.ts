@@ -915,6 +915,35 @@ test("validateApiKey throws on a network failure instead of answering false", as
 	await expect(validateApiKey(API_KEY)).rejects.toBeInstanceOf(NetworkError);
 });
 
+// Two rules in one body, because only a retryable status can show both. The rethrow: a 429 is
+// "could not find out" exactly like a dead connection, and the free tier's 3 RPM makes it ordinary
+// during onboarding. The request count: 429 is the one status retryWithBackoff would act on, so a
+// wrapper around the call shows up here as four requests and nowhere else in this file.
+test("validateApiKey rethrows a 429 after exactly one request", async () => {
+	const calls = installFetchFake([
+		{
+			status: 429,
+			body: { detail: "rate limited" },
+			headers: { "retry-after": "1" },
+		},
+	]);
+
+	await expect(validateApiKey(API_KEY)).rejects.toBeInstanceOf(RateLimitError);
+	expect(calls).toHaveLength(1);
+});
+
+// A rejected key is terminal, and a second attempt spends a 3 RPM window the user needs to retype
+// it. Unlike the 429 above, this count holds with or without a retry wrapper — shouldRetry calls
+// ApiKeyError terminal either way — so it pins the verdict path, not the absence of the wrapper.
+test("validateApiKey answers false after exactly one request", async () => {
+	const calls = installFetchFake([
+		{ status: 401, body: { detail: "invalid api key" } },
+	]);
+
+	expect(await validateApiKey("pa-wrong-key-000000000000000")).toBe(false);
+	expect(calls).toHaveLength(1);
+});
+
 // fetch has no default timeout, so without a signal a connection that opens and goes quiet leaves
 // the promise pending forever — no rejection, no retry, and a search that never resolves. Asserting
 // the signal exists is what pins the wiring; firing it would need control over AbortSignal's timer.

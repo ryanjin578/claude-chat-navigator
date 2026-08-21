@@ -423,5 +423,16 @@ export async function rerank(
 // Not retried, and a network failure throws rather than returning false — that is "unknown", not
 // "bad key", and telling users their working key is invalid is the worse answer.
 export async function validateApiKey(key: string): Promise<boolean> {
-	throw new Error("not implemented");
+	try {
+		await postToVoyage(
+			EMBEDDINGS_PATH,
+			buildEmbeddingPayload(["folk"], "query"),
+			key,
+		);
+	} catch (error) {
+		if (error instanceof ApiKeyError) return false;
+		throw error;
+	}
+
+	return true;
 }
