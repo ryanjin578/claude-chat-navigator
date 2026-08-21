@@ -818,6 +818,28 @@ test("rerank returns parsed results in the wire order", async () => {
 	]);
 });
 
+// The upper bound is rerank's alone to check: parseRerankResponse never saw the candidates, and
+// after rerank returns they are out of scope forever. Without this, index 7 reaches executeSearch,
+// which reads position 7 of its own candidate array, gets undefined, and fails naming the wrong
+// file. rerankBody cannot express an out-of-range index, so the body is built here.
+test("rerank throws EmbeddingError on an index past the candidates it sent", async () => {
+	installFetchFake([
+		{
+			status: 200,
+			body: {
+				object: "list",
+				results: [{ index: 7, relevance_score: 0.9 }],
+				model: VOYAGE_RERANK_MODEL,
+				usage: { total_tokens: 12 },
+			},
+		},
+	]);
+
+	await expect(
+		rerank("how do I cancel", ["cancelling is easy", "unrelated"]),
+	).rejects.toBeInstanceOf(EmbeddingError);
+});
+
 // 401 is a security failure, not a transient one — a second request only spends rate limit.
 test("a 401 surfaces ApiKeyError after exactly one request", async () => {
 	const calls = installFetchFake([

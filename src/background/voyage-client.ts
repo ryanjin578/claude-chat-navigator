@@ -396,10 +396,25 @@ export async function rerank(
 	query: string,
 	candidates: string[],
 ): Promise<RerankResult[]> {
-	throw new Error("not implemented");
-}
+	const apiKey = await getApiKey();
 
-// commit
+	if (apiKey === null) throw new ApiKeyError("no api key stored");
+
+	const response = await retryWithBackoff(() =>
+		postToVoyage(RERANK_PATH, buildRerankPayload(query, candidates), apiKey),
+	);
+	const results = parseRerankResponse(response);
+
+	for (const result of results) {
+		if (result.index >= candidates.length) {
+			throw new EmbeddingError(
+				"voyage returned an index outside the candidates sent",
+			);
+		}
+	}
+
+	return results;
+}
 
 // SECURITY: takes the key as an argument instead of reading storage — onboarding validates a key
 // that is not stored yet, and nothing here writes one.
