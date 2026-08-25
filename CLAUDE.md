@@ -103,6 +103,15 @@ Before proposing code, run a self-critical pass: is this the simplest thing that
 
 **Duplication:** Check before creating — if a concern already has a home, use or extend it; never fork a parallel `…V2`. (If extending would break other callers, STOP and ask.) Separately, for *incidental* look-alike code in distinct concerns, use rule-of-three: don't extract a shared helper until the same logic appears a third time. Single-home modules (`shared/hash.ts`, `shared/timing.ts`) are canonical — duplicating their logic even once is a regression.
 
+## Generated Shells (two hard rules)
+
+When generating a module shell, both of these are required. They are the two most important rules for shell generation and the two most often missed:
+
+1. **Functions go in build order — callees before callers, leaves first.** Build the call graph *before* writing the shell. Never use STRUCTURE.md's key-functions/minor-functions split as the file order; that is a documentation grouping, not a build order. The developer implements top-down, so the first function in the file is the first one written by hand — if it sits at the top of the call graph, every one of its tests throws inside an unimplemented stub and there is no green signal until the whole module is done.
+2. **A bare `// commit` line at every commit boundary** — on its own line, blank line above and below, between function blocks. Roughly one per function unless two genuinely land together. This is the pre-planned commit sequence; without it the developer has to re-derive it mid-implementation.
+
+Precedent: the `database.ts` and `voyage-client.ts` shells each carried six `// commit` markers; `similarity.ts` shipped as `dotProduct` → `cosineSimilarity` → `magnitude` → `normalizeVector`. The `query-cache.ts` shell (`939047c`) shipped with neither and cost four days on `get`, whose first statement calls `evictExpired`; order corrected in `a9029fc`.
+
 ## Workflow
 
 - **Small, reviewable diffs — one concern at a time.** This is what makes every other rule checkable. (A cross-file change like adding a field to a shared type is still one concern.)
