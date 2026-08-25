@@ -15,7 +15,7 @@ const cache = new Map<string, CachedEmbedding>();
 // True when an entry stored at this time is past QUERY_CACHE_TTL_MS and must not be served. An
 // embedding does not go stale on its own — the TTL is a memory bound, not a correctness one.
 export function isExpired(timestamp: number): boolean {
-	throw new Error("not implemented");
+	return Date.now() - timestamp > QUERY_CACHE_TTL_MS;
 }
 
 // Drops least-recently-used entries until the cache is within QUERY_CACHE_MAX_SIZE. Insertion
@@ -41,5 +41,21 @@ export function set(query: string, embedding: Float32Array): void {
 // expired hit are the same answer, and the caller just embeds again. Counts as a use, so the entry
 // it returns becomes the most recently used one and outlives older neighbours under eviction.
 export function get(query: string): Float32Array | null {
+	/* evictExpired();
+
+	const retrievedQuery = cache.get(query);
+
+	const embedding = retrievedQuery?.embedding;
+
+	if (embedding !== undefined) {
+		cache.delete(query);
+		cache.set(query, { embedding, storedAt: Date.now() });
+		return embedding;
+	}
+
+	return null;
+
+	*/
+
 	throw new Error("not implemented");
 }
