@@ -12,10 +12,21 @@ type CachedEmbedding = { embedding: Float32Array; storedAt: number };
 
 const cache = new Map<string, CachedEmbedding>();
 
-// The cached vector for this exact query, or null when there is no live entry — a miss and an
-// expired hit are the same answer, and the caller just embeds again. Counts as a use, so the entry
-// it returns becomes the most recently used one and outlives older neighbours under eviction.
-export function get(query: string): Float32Array | null {
+// True when an entry stored at this time is past QUERY_CACHE_TTL_MS and must not be served. An
+// embedding does not go stale on its own — the TTL is a memory bound, not a correctness one.
+export function isExpired(timestamp: number): boolean {
+	throw new Error("not implemented");
+}
+
+// Drops least-recently-used entries until the cache is within QUERY_CACHE_MAX_SIZE. Insertion
+// order is the recency order, since get re-inserts the entry it returns.
+export function enforceMaxSize(): void {
+	throw new Error("not implemented");
+}
+
+// Drops every entry past its TTL. Called from get and set rather than a timer, which is the whole
+// reason the cache needs no lifecycle of its own.
+export function evictExpired(): void {
 	throw new Error("not implemented");
 }
 
@@ -26,20 +37,9 @@ export function set(query: string, embedding: Float32Array): void {
 	throw new Error("not implemented");
 }
 
-// Drops every entry past its TTL. Called from get and set rather than a timer, which is the whole
-// reason the cache needs no lifecycle of its own.
-export function evictExpired(): void {
-	throw new Error("not implemented");
-}
-
-// True when an entry stored at this time is past QUERY_CACHE_TTL_MS and must not be served. An
-// embedding does not go stale on its own — the TTL is a memory bound, not a correctness one.
-export function isExpired(timestamp: number): boolean {
-	throw new Error("not implemented");
-}
-
-// Drops least-recently-used entries until the cache is within QUERY_CACHE_MAX_SIZE. Insertion
-// order is the recency order, since get re-inserts the entry it returns.
-export function enforceMaxSize(): void {
+// The cached vector for this exact query, or null when there is no live entry — a miss and an
+// expired hit are the same answer, and the caller just embeds again. Counts as a use, so the entry
+// it returns becomes the most recently used one and outlives older neighbours under eviction.
+export function get(query: string): Float32Array | null {
 	throw new Error("not implemented");
 }
