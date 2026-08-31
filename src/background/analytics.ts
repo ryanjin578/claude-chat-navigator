@@ -46,7 +46,8 @@ function isAnalyticsEvent(value: unknown): value is AnalyticsEvent {
 	}
 }
 
-// Loads the stored buffer into memory, once per worker.
+// Loads the stored buffer into memory, once per worker. The catch clears the memo so a failed read
+// retries on the next call instead of rejecting every later one.
 async function hydrate(): Promise<void> {
 	hydration ??= (async () => {
 		const stored = (await chrome.storage.local.get(EVENTS_STORAGE_KEY))[
@@ -57,7 +58,10 @@ async function hydrate(): Promise<void> {
 
 		events.unshift(...stored.filter(isAnalyticsEvent));
 		pruneOldEvents();
-	})();
+	})().catch((error: unknown) => {
+		hydration = null;
+		throw error;
+	});
 
 	await hydration;
 }
@@ -175,29 +179,34 @@ export async function getRecentEvents(): Promise<AnalyticsEvent[]> {
 export async function computeMRR(): Promise<number> {
 	await hydrate();
 
-	const bestClickedRank = new Map<string, number>();
+	const latestSearchByHash = new Map<string, number>();
+	const bestRankBySearch = new Map<number, number>();
+	let searchCount = 0;
 
 	for (const event of events) {
+		if (event.type === "search") {
+			latestSearchByHash.set(event.queryHash, searchCount);
+			searchCount++;
+			continue;
+		}
+
 		if (event.type !== "click") continue;
 
-		const best = bestClickedRank.get(event.queryHash);
+		const search = latestSearchByHash.get(event.queryHash);
+
+		if (search === undefined) continue;
+
+		const best = bestRankBySearch.get(search);
 
 		if (best === undefined || event.position < best) {
-			bestClickedRank.set(event.queryHash, event.position);
+			bestRankBySearch.set(search, event.position);
 		}
 	}
 
-	let searchCount = 0;
 	let reciprocalRankTotal = 0;
 
-	for (const event of events) {
-		if (event.type !== "search") continue;
-
-		searchCount++;
-
-		const rank = bestClickedRank.get(event.queryHash);
-
-		if (rank !== undefined) reciprocalRankTotal += 1 / (rank + 1);
+	for (const rank of bestRankBySearch.values()) {
+		reciprocalRankTotal += 1 / (rank + 1);
 	}
 
 	return searchCount === 0 ? 0 : reciprocalRankTotal / searchCount;

@@ -234,6 +234,16 @@ test("computeMRR takes the best rank when a search was clicked more than once", 
 	expect(await analytics.computeMRR()).toBe(0.5);
 });
 
+// The same text searched twice is two searches. Crediting both from one click is what a buffer
+// keyed only by query hash does, and it inflates the headline number the dashboard leads with.
+test("a repeated query scores each of its searches separately", async () => {
+	analytics.recordSearch("hash-1", 5);
+	analytics.recordClick("hash-1", 0);
+	analytics.recordSearch("hash-1", 5);
+
+	expect(await analytics.computeMRR()).toBe(0.5);
+});
+
 test("clicks are attributed to their own query, not a neighbouring one", async () => {
 	analytics.recordSearch("hash-1", 5);
 	analytics.recordSearch("hash-2", 5);
@@ -364,4 +374,25 @@ test("nothing readable reaches storage", async () => {
 	await flushPersist();
 
 	expect(JSON.stringify(storedEvents())).not.toContain(query);
+});
+
+// A storage read that fails must not disable the buffer for the rest of the worker's life.
+test("a failed hydrate retries on the next call", async () => {
+	stored.set(EVENTS_STORAGE_KEY, [
+		{
+			type: "search",
+			queryHash: "hash-1",
+			timestamp: BASE_TIME,
+			resultCount: 3,
+		},
+	]);
+
+	const read = vi.spyOn(chrome.storage.local, "get");
+	read.mockRejectedValueOnce(new Error("storage unavailable"));
+
+	await expect(analytics.getRecentEvents()).rejects.toThrow();
+
+	read.mockRestore();
+
+	expect(await analytics.getRecentEvents()).toHaveLength(1);
 });
