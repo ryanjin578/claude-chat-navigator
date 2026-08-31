@@ -225,6 +225,8 @@ Orchestrates the full search flow from query input to reranked, enriched results
 **Minor functions**
 `buildPreview(record: EmbeddingRecord): string` · `applyTiebreakers(results: SearchResult[]): SearchResult[]` · `recencyBoost(result: SearchResult): number` · `keywordOverlapScore(query: string, text: string): number`
 
+> `applyTiebreakers`, `recencyBoost`, and `keywordOverlapScore` are post-eval tuning, not v1. Nothing calls them, and nothing should until `npm run eval` gives an MRR baseline showing rerank order needs adjusting. All three would take `ScoredChunk`, not `SearchResult`, to run before enrichment.
+
 ---
 
 ### `similarity.ts`
