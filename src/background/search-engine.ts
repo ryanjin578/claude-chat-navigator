@@ -1,0 +1,72 @@
+import {
+	PREVIEW_MAX_CHARS,
+	RERANK_TOP_K,
+	SEARCH_TOP_K,
+	SIMILARITY_THRESHOLD,
+} from "../shared/constants";
+import type { EmbeddingRecord, SearchResult } from "../shared/types";
+import { getEmbeddingsForChat } from "./database";
+import * as queryCache from "./query-cache";
+import { cosineSimilarity } from "./similarity";
+import { embedQuery, rerank } from "./voyage-client";
+
+// The whole search flow: the chat's stored embeddings in, the results the panel renders out. Each
+// function below is one stage of that pipeline, and executeSearch is the only caller of any of them.
+
+// Errors propagate. A failed embed or rerank throws past this file to the message router, which is
+// the boundary that turns it into a user-facing error state; no result is not an error.
+
+// A candidate mid-pipeline: the record still attached to its current score. SearchResult cannot
+// serve here — it carries a truncated preview, and the rerank stage needs the chunk's full text.
+export type ScoredChunk = { record: EmbeddingRecord; score: number };
+
+// Scores every candidate against the query vector. Unfiltered and unsorted — the raw ranking input
+// that applyThresholdAndTopK then cuts down.
+export function computeSimilarities(
+	queryVector: Float32Array,
+	candidates: EmbeddingRecord[],
+): ScoredChunk[] {
+	throw new Error("not implemented");
+}
+
+// The first-stage cut: drops anything scoring below SIMILARITY_THRESHOLD, orders by score
+// descending, keeps at most SEARCH_TOP_K. What survives is exactly what the rerank call pays for,
+// so the cap is a cost ceiling as much as a quality one.
+export function applyThresholdAndTopK(scored: ScoredChunk[]): ScoredChunk[] {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// Collapses chunks sharing a messageId to the best-scoring one, so an answer split into three
+// pieces is one result rather than three. Keeps the order results arrived in, which after the
+// rerank is rank order.
+export function deduplicateChunks(results: ScoredChunk[]): ScoredChunk[] {
+	throw new Error("not implemented");
+}
+
+// The chunk's stored text cut to PREVIEW_MAX_CHARS. Bounded here rather than at render time because
+// this string crosses to the content script on every result.
+export function buildPreview(record: EmbeddingRecord): string {
+	throw new Error("not implemented");
+}
+
+// Turns scored chunks into the SearchResults the panel renders, every field but the preview copied
+// straight off the record. The only place a SearchResult is built, and the last stage that can see
+// a record at all.
+export function enrichResults(results: ScoredChunk[]): SearchResult[] {
+	throw new Error("not implemented");
+}
+
+// commit
+
+// One search, query to ranked results: the chat's embeddings, the query embedded through the cache,
+// cosine ranking cut to SEARCH_TOP_K, rerank, chunk collapse, top RERANK_TOP_K enriched. Returns []
+// both for a chat with nothing indexed and for a query nothing clears the threshold on — each
+// checked before the paid call it would otherwise make on an empty set.
+export async function executeSearch(
+	query: string,
+	chatId: string,
+): Promise<SearchResult[]> {
+	throw new Error("not implemented");
+}
