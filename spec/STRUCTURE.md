@@ -177,7 +177,7 @@ Manages the queue of messages waiting to be embedded. Implements visited-eager i
 - `isMessageAlreadyIndexed(messageId: string, contentHash: string): Promise<boolean>` — checks the database before re-embedding
 
 **Minor functions**
-`isQueueRunning(): boolean` · `pauseQueue(): void` · `resumeQueue(): void` · `getQueueDepth(): number` · `handleBatchSuccess(batch: Message[]): void` · `handleBatchFailure(batch: Message[], error: Error): void`
+`isQueueRunning(): boolean` · `pauseQueue(): void` · `resumeQueue(): void` · `getQueueDepth(): number` · `handleBatchSuccess(batch: MessageChunk[]): void` · `handleBatchFailure(batch: MessageChunk[], error: Error): void`
 
 ---
 
@@ -214,10 +214,13 @@ Orchestrates the full search flow from query input to reranked, enriched results
 
 **Key functions**
 - `executeSearch(query: string, chatId: string): Promise<SearchResult[]>` — orchestrates the full query flow from input to ranked results
-- `computeSimilarities(queryVector: Float32Array, candidates: EmbeddingRecord[]): SearchResult[]` — runs cosine similarity loop across all stored embeddings
-- `applyThresholdAndTopK(scored: SearchResult[]): SearchResult[]` — filters results below the relevance threshold and keeps top N
-- `deduplicateChunks(results: SearchResult[]): SearchResult[]` — collapses multiple chunks from the same parent message into one result
-- `enrichResults(results: SearchResult[]): SearchResult[]` — attaches previews, role, timestamp, and position metadata to results
+- `computeSimilarities(queryVector: Float32Array, candidates: EmbeddingRecord[]): ScoredChunk[]` — runs cosine similarity loop across all stored embeddings
+- `applyThresholdAndTopK(scored: ScoredChunk[]): ScoredChunk[]` — filters results below the relevance threshold and keeps top N
+- `deduplicateChunks(results: ScoredChunk[]): ScoredChunk[]` — collapses multiple chunks from the same parent message into one result
+- `enrichResults(results: ScoredChunk[]): SearchResult[]` — attaches previews, role, timestamp, and position metadata to results, and is the only place a `SearchResult` is built
+
+**Module-level types**
+`ScoredChunk` · `{ record: EmbeddingRecord; score: number }` — a candidate mid-pipeline, carried between stages instead of `SearchResult` because rerank needs each chunk's full text and a `SearchResult` holds only a truncated preview. Module-local, not part of `shared/types.ts` — it never crosses a context boundary.
 
 **Minor functions**
 `buildPreview(record: EmbeddingRecord): string` · `applyTiebreakers(results: SearchResult[]): SearchResult[]` · `recencyBoost(result: SearchResult): number` · `keywordOverlapScore(query: string, text: string): number`
@@ -370,7 +373,7 @@ Code used across content script, background script, and options page. No module 
 All magic numbers and strings. The single place to tune thresholds, limits, and model names.
 
 Named exports (no functions):
-`SIMILARITY_THRESHOLD` · `RERANK_TOP_K` · `SEARCH_TOP_K` · `MAX_BATCH_SIZE` · `MAX_TOKENS_PER_CHUNK` · `CHUNK_OVERLAP_RATIO` · `SHORT_MESSAGE_THRESHOLD` · `VOYAGE_MODEL` · `VOYAGE_RERANK_MODEL` — Voyage rerankers are a separate model family (`rerank-2.5-lite`); `VOYAGE_MODEL` is not a valid reranker and must never be reused for rerank calls · `EMBEDDING_DIM` — Matryoshka output dimension (256/512/1024/2048), pinned to 1024; storage schema and similarity math must both reference this constant, never a hardcoded literal · `VOYAGE_API_URL` · `QUERY_CACHE_TTL_MS` · `QUERY_CACHE_MAX_SIZE` · `DB_VERSION` · `ANALYTICS_MAX_EVENTS` · `INDEXING_BATCH_SIZE` — number of messages to process per indexing tick before yielding
+`SIMILARITY_THRESHOLD` · `RERANK_TOP_K` · `SEARCH_TOP_K` · `PREVIEW_MAX_CHARS` — longest preview a `SearchResult` carries to the content script · `MAX_BATCH_SIZE` · `MAX_BATCH_TOKENS` — per-request token ceiling for an indexing batch, set by the free tier's 10K TPM rather than the 1M hard cap · `MAX_TOKENS_PER_CHUNK` · `CHUNK_OVERLAP_RATIO` · `SHORT_MESSAGE_THRESHOLD` · `VOYAGE_MODEL` · `VOYAGE_RERANK_MODEL` — Voyage rerankers are a separate model family (`rerank-2.5-lite`); `VOYAGE_MODEL` is not a valid reranker and must never be reused for rerank calls · `EMBEDDING_DIM` — Matryoshka output dimension (256/512/1024/2048), pinned to 1024; storage schema and similarity math must both reference this constant, never a hardcoded literal · `VOYAGE_API_URL` · `QUERY_CACHE_TTL_MS` · `QUERY_CACHE_MAX_SIZE` · `DB_VERSION` · `ANALYTICS_MAX_EVENTS`
 
 ---
 

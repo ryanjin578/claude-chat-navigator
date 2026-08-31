@@ -28,8 +28,6 @@ export const MAX_TOKENS_PER_CHUNK = 400;
 export const CHUNK_OVERLAP_RATIO = 0.15;
 export const SHORT_MESSAGE_THRESHOLD = 50;
 
-export const INDEXING_BATCH_SIZE = 20;
-
 export const QUERY_CACHE_TTL_MS = 15 * 60 * 1000;
 export const QUERY_CACHE_MAX_SIZE = 50;
 
