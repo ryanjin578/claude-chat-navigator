@@ -156,9 +156,10 @@ export function splitAtSemanticBoundaries(
 	return pieces;
 }
 
-// One chunk out of two messages: the predecessor's text, then the short one's — "yes, do that" has
-// no subject to embed alone. Every other field is the short message's own, so a result jumps to the
-// message the user actually sent, not the one before it.
+// One chunk out of two messages: the short message as its text, the predecessor's tail as its
+// contextPrefix, because "yes, do that" has no subject to embed alone. Every other field is the
+// short message's own, so a result jumps to the message the user actually sent, not the one before
+// it.
 export function bundleShortMessage(
 	message: Message,
 	predecessor: Message,
@@ -168,13 +169,14 @@ export function bundleShortMessage(
 		message.text.length -
 		BLANK_LINE.length;
 
-	const bundledText = `${predecessor.text.slice(-room)}${BLANK_LINE}${message.text}`;
+	const borrowedContext = `${predecessor.text.slice(-room)}${BLANK_LINE}`;
 
 	return {
 		messageId: message.id,
 		chatId: message.chatId,
 		chunkIndex: 0,
-		text: bundledText,
+		text: message.text,
+		contextPrefix: borrowedContext,
 		role: message.role,
 		timestamp: message.timestamp,
 		position: message.position,
@@ -204,10 +206,10 @@ export function prependContextAnchor(
 	return `User asked ${firstSentenceOfContext} Claude responded:${BLANK_LINE}${chunkText}`;
 }
 
-// Entry point: one message in, the chunks that get embedded out — chunkIndex from 0, every other
-// field copied off the message. Three outcomes: under SHORT_MESSAGE_THRESHOLD it bundles with its
-// predecessor, inside the budget it is a single chunk, over it is split and anchored. predecessor
-// is null for the chat's first message, which is never bundled.
+// Entry point: one message in, the chunks that get embedded out — text is always the message's own
+// words, anything borrowed sits in contextPrefix, and chunkIndex counts from 0. Three outcomes:
+// under SHORT_MESSAGE_THRESHOLD it bundles with its predecessor, inside the budget it is a single
+// chunk, over it is split and anchored. predecessor is null for the chat's first message.
 export function chunkMessage(
 	message: Message,
 	predecessor: Message | null,
@@ -225,6 +227,7 @@ export function chunkMessage(
 			message.role === "assistant" && predecessor !== null
 				? predecessor.text
 				: "";
+		const contextPrefix = prependContextAnchor("", context);
 
 		for (const [i, text] of splitAtSemanticBoundaries(
 			message.text,
@@ -234,7 +237,8 @@ export function chunkMessage(
 				messageId: message.id,
 				chatId: message.chatId,
 				chunkIndex: i,
-				text: prependContextAnchor(text, context),
+				text,
+				contextPrefix,
 				role: message.role,
 				timestamp: message.timestamp,
 				position: message.position,
@@ -248,6 +252,7 @@ export function chunkMessage(
 				chatId: message.chatId,
 				chunkIndex: 0,
 				text: message.text,
+				contextPrefix: "",
 				role: message.role,
 				timestamp: message.timestamp,
 				position: message.position,

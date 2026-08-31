@@ -28,6 +28,7 @@ function record(overrides: Partial<EmbeddingRecord> = {}): EmbeddingRecord {
 		messageId: "msg-1",
 		chunkIndex: 0,
 		text: "the quick brown fox",
+		contextPrefix: "",
 		vector: vector(1),
 		role: "assistant",
 		timestamp: 1_700_000_000_000,
@@ -326,4 +327,13 @@ test("estimateRecordSize grows with the length of the text", async () => {
 	const long = estimateRecordSize(record({ text: "abcd" }));
 
 	expect(long - short).toBe(4);
+});
+
+// contextPrefix holds the other half of a record's stored text, and for a bundled short message it
+// is the larger half. Counting only text under-reports the index by far more than a rounding error.
+test("estimateRecordSize counts the context prefix too", () => {
+	const bare = estimateRecordSize(record({ contextPrefix: "" }));
+	const withContext = estimateRecordSize(record({ contextPrefix: "abcd" }));
+
+	expect(withContext - bare).toBe(8);
 });

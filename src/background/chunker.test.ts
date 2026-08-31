@@ -301,8 +301,8 @@ test("chunkMessage bundles a short message with its predecessor", () => {
 	const chunks = chunkMessage(SHORT, PREDECESSOR);
 
 	expect(chunks).toHaveLength(1);
-	expect(chunks[0]?.text).toContain("yes, do that");
-	expect(chunks[0]?.text).toContain("Which file holds the selectors?");
+	expect(chunks[0]?.text).toBe("yes, do that");
+	expect(chunks[0]?.contextPrefix).toContain("Which file holds the selectors?");
 });
 
 test("chunkMessage leaves the chat's first message unbundled", () => {
@@ -313,6 +313,7 @@ test("chunkMessage leaves the chat's first message unbundled", () => {
 
 	expect(chunks).toHaveLength(1);
 	expect(chunks[0]?.text).toBe("yes, do that");
+	expect(chunks[0]?.contextPrefix).toBe("");
 });
 
 // Get this backwards and every bundled result scrolls the user to the wrong message.
@@ -389,21 +390,25 @@ test("a bundled chunk is chunk 0", () => {
 	expect(bundleShortMessage(SHORT, PREDECESSOR).chunkIndex).toBe(0);
 });
 
-// The existing bundling assertions are two toContain calls, which pass just as happily on a
-// reversed bundle. The predecessor supplies the subject "yes, do that" lacks, so it comes first.
+// The predecessor supplies the subject "yes, do that" lacks, so it has to lead the string that is
+// actually embedded — contextPrefix and text are separate fields precisely so the card can show
+// only the second half.
 test("a bundled chunk puts the predecessor's text before the short message's", () => {
-	const { text } = bundleShortMessage(SHORT, PREDECESSOR);
+	const chunk = bundleShortMessage(SHORT, PREDECESSOR);
+	const embedded = chunk.contextPrefix + chunk.text;
 
-	expect(text.indexOf(PREDECESSOR.text)).toBeLessThan(text.indexOf(SHORT.text));
+	expect(embedded.indexOf(PREDECESSOR.text)).toBeLessThan(
+		embedded.indexOf(SHORT.text),
+	);
 });
 
 // predecessor has no length cap, and a one-line reply after a long answer is the common case.
 test("a bundled chunk stays inside the budget when the predecessor is long", () => {
 	const chunk = bundleShortMessage(SHORT, message(LONG_TEXT, { id: "msg-1" }));
 
-	expect(estimateTokenCount(chunk.text)).toBeLessThanOrEqual(
-		MAX_TOKENS_PER_CHUNK,
-	);
+	expect(
+		estimateTokenCount(chunk.contextPrefix + chunk.text),
+	).toBeLessThanOrEqual(MAX_TOKENS_PER_CHUNK);
 });
 
 // Distinct first and last words, so a test can tell which end of a truncated predecessor survived.
@@ -418,8 +423,8 @@ test("a bundled chunk keeps the end of a long predecessor and drops its start", 
 		message(LONG_PREDECESSOR, { id: "msg-1" }),
 	);
 
-	expect(chunk.text).toContain("closing-marker");
-	expect(chunk.text).not.toContain("opening-marker");
+	expect(chunk.contextPrefix).toContain("closing-marker");
+	expect(chunk.contextPrefix).not.toContain("opening-marker");
 });
 
 // Only the borrowed context may be trimmed to fit — the short message is the thing being indexed,
@@ -427,7 +432,7 @@ test("a bundled chunk keeps the end of a long predecessor and drops its start", 
 test("a bundled chunk keeps the short message's text whole", () => {
 	const chunk = bundleShortMessage(SHORT, message(LONG_TEXT, { id: "msg-1" }));
 
-	expect(chunk.text).toContain(SHORT.text);
+	expect(chunk.text).toBe(SHORT.text);
 });
 
 // Bundling is chosen by length, not by whether a predecessor happens to exist. Every other
@@ -447,7 +452,9 @@ test("chunkMessage anchors every chunk of a long assistant message", () => {
 
 	for (const chunk of chunks) {
 		expect(
-			chunk.text.startsWith("User asked Which file holds the selectors?"),
+			chunk.contextPrefix.startsWith(
+				"User asked Which file holds the selectors?",
+			),
 		).toBe(true);
 	}
 });
@@ -462,7 +469,7 @@ test("chunkMessage does not anchor a long user message", () => {
 
 	expect(chunks.length).toBeGreaterThan(1);
 	for (const chunk of chunks) {
-		expect(chunk.text).not.toContain("Claude responded:");
+		expect(chunk.contextPrefix).toBe("");
 	}
 });
 
@@ -473,4 +480,5 @@ test("chunkMessage leaves a mid-length message's text untouched", () => {
 
 	expect(chunks).toHaveLength(1);
 	expect(chunks[0]?.text).toBe(MEDIUM_TEXT);
+	expect(chunks[0]?.contextPrefix).toBe("");
 });

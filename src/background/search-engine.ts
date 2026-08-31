@@ -16,6 +16,8 @@ import { embedQuery, rerank } from "./voyage-client";
 // Errors propagate. A failed embed or rerank throws past this file to the message router, which is
 // the boundary that turns it into a user-facing error state; no result is not an error.
 
+// Rerank scores contextPrefix + text — the same string that was embedded, never the cut preview.
+
 // A candidate mid-pipeline: the record still attached to its current score. SearchResult cannot
 // serve here — it carries a truncated preview, and the rerank stage needs the chunk's full text.
 export type ScoredChunk = { record: EmbeddingRecord; score: number };
@@ -45,15 +47,17 @@ export function deduplicateChunks(results: ScoredChunk[]): ScoredChunk[] {
 	throw new Error("not implemented");
 }
 
-// The chunk's stored text cut to PREVIEW_MAX_CHARS. Bounded here rather than at render time because
-// this string crosses to the content script on every result.
+// The message's own words cut to PREVIEW_MAX_CHARS, never the borrowed context sitting in
+// contextPrefix. Bounded here rather than at render time because this string crosses to the content
+// script on every result.
 export function buildPreview(record: EmbeddingRecord): string {
 	throw new Error("not implemented");
 }
 
-// Turns scored chunks into the SearchResults the panel renders, every field but the preview copied
-// straight off the record. The only place a SearchResult is built, and the last stage that can see
-// a record at all.
+// Turns scored chunks into the SearchResults the panel renders: the chunk's own words as preview,
+// the tail of its contextPrefix as the muted lead-in the card shows above them, and role, timestamp
+// and position copied off the record. The context is cut from its end because that is the part
+// running into the message. The only place a SearchResult is built.
 export function enrichResults(results: ScoredChunk[]): SearchResult[] {
 	throw new Error("not implemented");
 }

@@ -15,6 +15,7 @@ export interface MessageChunk {
 	chatId: string;
 	chunkIndex: number;
 	text: string;
+	contextPrefix: string;
 	role: MessageRole;
 	timestamp: number;
 	position: number;
@@ -27,6 +28,7 @@ export interface EmbeddingRecord {
 	messageId: string;
 	chunkIndex: number;
 	text: string;
+	contextPrefix: string;
 	vector: Float32Array;
 	role: MessageRole;
 	timestamp: number;
@@ -37,6 +39,7 @@ export interface EmbeddingRecord {
 export interface SearchResult {
 	messageId: string;
 	preview: string;
+	contextPreview: string;
 	score: number;
 	role: MessageRole;
 	timestamp: number;

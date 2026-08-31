@@ -67,7 +67,8 @@ export async function isMessageAlreadyIndexed(
 
 // commit
 
-// Groups chunks into requests capped by MAX_BATCH_SIZE and a cumulative MAX_BATCH_TOKENS budget,
+// Groups chunks into requests capped by MAX_BATCH_SIZE and a cumulative MAX_BATCH_TOKENS budget
+// counted over contextPrefix + text, the string actually sent,
 // flushing on whichever binds first — tokens for ordinary chunks, count only for a run of very
 // short ones. One message's chunks always stay in a single batch: storeEmbeddings replaces a
 // message's chunks wholesale, so a message split across two batches loses the half that landed
@@ -91,8 +92,10 @@ export function handleBatchFailure(batch: MessageChunk[], error: Error): void {
 	throw new Error("not implemented");
 }
 
-// Drains every queued chat: skip what is already indexed, clean and chunk the rest, then embed and
-// store batch by batch, stamping the chat with markChatIndexed once all of its batches land. Each
+// Drains every queued chat: skip what is already indexed, clean and chunk the rest, then embed each
+// chunk as contextPrefix + text and store batch by batch, stamping the chat with markChatIndexed
+// once all of its batches land. A record keeps both strings, so the panel can show the message's own
+// words while rerank still sees the context they were embedded with. Each
 // message is chunked against the message before it in the enqueued list, indexed or not, since the
 // context anchor needs that text either way. A second call while a drain is running returns at once
 // rather than embedding the same chunks twice.

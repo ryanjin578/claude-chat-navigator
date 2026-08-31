@@ -131,10 +131,14 @@ export async function getStorageStats(): Promise<{
 	};
 }
 
-// Rough byte cost of one record: vector byteLength plus text at two bytes per character. The vector
-// dominates by an order of magnitude, so the string estimate need not be exact.
+// Rough byte cost of one record: vector byteLength plus both stored strings at two bytes per
+// character. The vector dominates by an order of magnitude, so the string estimate need not be
+// exact.
 export function estimateRecordSize(record: EmbeddingRecord): number {
-	return record.vector.byteLength + BYTES_PER_CHAR * record.text.length;
+	return (
+		record.vector.byteLength +
+		BYTES_PER_CHAR * (record.text.length + record.contextPrefix.length)
+	);
 }
 
 // The data changes a schema upgrade needs beyond defineSchema's store declarations — reshaping or

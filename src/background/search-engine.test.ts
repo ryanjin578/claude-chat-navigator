@@ -48,6 +48,7 @@ function record(overrides: Partial<EmbeddingRecord> = {}): EmbeddingRecord {
 		messageId: "msg-1",
 		chunkIndex: 0,
 		text: "the quick brown fox",
+		contextPrefix: "",
 		vector: vectorScoring(0.9),
 		role: "assistant",
 		timestamp: 1_700_000_000_000,
@@ -214,11 +215,43 @@ test("enrichResults carries every field the panel renders", () => {
 	expect(results[0]).toEqual({
 		messageId: "msg-1",
 		preview: "the quick brown fox",
+		contextPreview: "",
 		score: 0.83,
 		role: "user",
 		timestamp: 1_700_000_000_123,
 		position: 7,
 	});
+});
+
+// The whole point of splitting text from contextPrefix: a bundled short message must show its own
+// words on a card bearing its own name, not the predecessor's text it was embedded with.
+test("a preview shows the message's own words, not its borrowed context", () => {
+	const results = searchEngine.enrichResults([
+		{
+			record: record({
+				role: "user",
+				text: "yes, do that",
+				contextPrefix: "You can cancel from Settings. ",
+			}),
+			score: 0.83,
+		},
+	]);
+
+	expect(results[0]?.preview).toBe("yes, do that");
+	expect(results[0]?.contextPreview).toContain("cancel from Settings");
+});
+
+// The end of the context is what runs into the message, so that is the end kept when it overflows.
+test("a long context is cut from its end", () => {
+	const contextPrefix = `opening-marker ${"x".repeat(PREVIEW_MAX_CHARS)} closing-marker`;
+
+	const results = searchEngine.enrichResults([
+		{ record: record({ contextPrefix }), score: 0.83 },
+	]);
+
+	expect(results[0]?.contextPreview).toHaveLength(PREVIEW_MAX_CHARS);
+	expect(results[0]?.contextPreview).toContain("closing-marker");
+	expect(results[0]?.contextPreview).not.toContain("opening-marker");
 });
 
 // commit
@@ -308,13 +341,18 @@ test("a result's score is the rerank score, not the cosine score", async () => {
 	expect(results[0]?.score).toBe(0.42);
 });
 
-test("rerank scores the full chunk text, not the truncated preview", async () => {
+// Rerank has to see the string that was embedded — context included, nothing truncated — or it
+// scores a different document than the one the cosine stage surfaced.
+test("rerank scores contextPrefix and text together, not the preview", async () => {
 	const text = "x".repeat(PREVIEW_MAX_CHARS + 50);
-	await database.storeEmbeddings([record({ text })]);
+	const contextPrefix = "User asked how do I cancel Claude responded: ";
+	await database.storeEmbeddings([record({ text, contextPrefix })]);
 
 	await searchEngine.executeSearch("how do I cancel", "chat-1");
 
-	expect(voyage.rerank).toHaveBeenCalledWith("how do I cancel", [text]);
+	expect(voyage.rerank).toHaveBeenCalledWith("how do I cancel", [
+		contextPrefix + text,
+	]);
 });
 
 test("only the open chat's embeddings are searched", async () => {

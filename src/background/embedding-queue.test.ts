@@ -58,6 +58,7 @@ function recordFor(source: Message): EmbeddingRecord {
 		messageId: source.id,
 		chunkIndex: 0,
 		text: source.text,
+		contextPrefix: "",
 		vector: vectorFor(1),
 		role: source.role,
 		timestamp: source.timestamp,
@@ -76,6 +77,7 @@ function chunk(
 		chatId: "chat-1",
 		chunkIndex,
 		text,
+		contextPrefix: "",
 		role: "assistant",
 		timestamp: 1_700_000_000_000,
 		position: 0,
@@ -303,6 +305,46 @@ test("a message is chunked against the message before it, already indexed or not
 	expect(voyage.embedDocuments).toHaveBeenCalledWith([
 		expect.stringContaining("quick brown fox"),
 	]);
+});
+
+// The record keeps both halves: the message's own words for the result card, the context it was
+// embedded with for rerank. Storing only the glued string is what put Claude's text on a user card.
+test("a bundled message stores its own text apart from its borrowed context", async () => {
+	const first = message({ id: "msg-0", position: 0, contentHash: "hash-0" });
+	const second = message({
+		id: "msg-1",
+		position: 1,
+		text: "yes, do that",
+		contentHash: "hash-1",
+	});
+	embeddingQueue.enqueueMessages([first, second], "chat-1");
+
+	await embeddingQueue.processQueue();
+	const stored = await database.getEmbeddingsForChat("chat-1");
+	const reply = stored.find((record) => record.messageId === "msg-1");
+
+	expect(reply?.text).toBe("yes, do that");
+	expect(reply?.contextPrefix).toContain("quick brown fox");
+});
+
+// What goes to Voyage is the two fields joined, which is exactly what chunker built before the
+// split. Embedding text alone would drop the subject the bundle exists to supply.
+test("the embedded string is contextPrefix joined to text", async () => {
+	const first = message({ id: "msg-0", position: 0, contentHash: "hash-0" });
+	const second = message({
+		id: "msg-1",
+		position: 1,
+		text: "yes, do that",
+		contentHash: "hash-1",
+	});
+	embeddingQueue.enqueueMessages([first, second], "chat-1");
+
+	await embeddingQueue.processQueue();
+	const stored = await database.getEmbeddingsForChat("chat-1");
+	const reply = stored.find((record) => record.messageId === "msg-1");
+	const sent = voyage.embedDocuments.mock.calls[0]?.[0];
+
+	expect(sent).toContain(`${reply?.contextPrefix}${reply?.text}`);
 });
 
 // Crash consistency. A batch is embedded whole before any of it is written, so the store holds
