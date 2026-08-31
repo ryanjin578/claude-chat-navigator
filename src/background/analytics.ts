@@ -3,27 +3,22 @@ import { computeHash } from "../shared/hash";
 import { log } from "../shared/logger";
 import type { AnalyticsEvent } from "../shared/types";
 
-// The search-quality signals behind the options dashboard: what was searched, what got clicked, how
-// the scores were distributed. Answers "is this actually finding things" without keeping anything
-// readable.
-// SECURITY: an event carries a query hash and numbers, never query text, message text, or a chat
-// ID. This module has no network at all — v1 sends nothing off-device. It does persist, to its own
-// chrome.storage.local key and never chrome.storage.sync, so what reaches disk is hashes and
-// numbers; that is the whole reason anonymizeQuery runs before anything is recorded.
+// Search-quality signals behind the options dashboard: what was searched, what got clicked, how the
+// scores were distributed.
+// SECURITY: an event is a query hash and numbers — never query text, message text, or a chat ID. No
+// network here at all; v1 sends nothing off-device. Persists to its own chrome.storage.local key,
+// never chrome.storage.sync, so only hashes and numbers reach disk.
 
-// The working copy. An MV3 worker is killed after ~30s idle, so this alone would reset the dashboard
-// several times an hour; chrome.storage.local under EVENTS_STORAGE_KEY is the durable mirror, every
-// write a whole-buffer snapshot so a lost write cannot lose an update.
+// Working copy; chrome.storage.local under EVENTS_STORAGE_KEY is the durable mirror, since an MV3
+// worker dies after ~30s idle.
 const events: AnalyticsEvent[] = [];
 
 const EVENTS_STORAGE_KEY = "analyticsEvents";
 
-// Memoized so the load happens once per worker no matter which path arrives first.
+// Memoized so the load happens once per worker.
 let hydration: Promise<void> | null = null;
 
-// True only for a stored value that is a complete event of a known kind. Storage is a trust
-// boundary: an older version's buffer can hold shapes this build no longer understands, and one bad
-// row must not poison every metric computed from the rest.
+// True only for a stored value that is a complete event of a known kind.
 function isAnalyticsEvent(value: unknown): value is AnalyticsEvent {
 	if (typeof value !== "object" || value === null) return false;
 
@@ -51,9 +46,7 @@ function isAnalyticsEvent(value: unknown): value is AnalyticsEvent {
 	}
 }
 
-// Loads the stored buffer into memory, once per worker. Stored events predate anything recorded
-// since this worker woke, so they go in front; invalid ones are dropped rather than thrown on, the
-// same way database.ts drops records written at a stale embedding dimension.
+// Loads the stored buffer into memory, once per worker.
 async function hydrate(): Promise<void> {
 	hydration ??= (async () => {
 		const stored = (await chrome.storage.local.get(EVENTS_STORAGE_KEY))[
@@ -69,16 +62,15 @@ async function hydrate(): Promise<void> {
 	await hydration;
 }
 
-// Mirrors the whole buffer to storage. Hydration has to finish first: on a fresh worker the first
-// recorded event would otherwise snapshot a one-event buffer over everything already stored.
+// Mirrors the whole buffer to storage; hydrates first so a fresh worker cannot snapshot a one-event
+// buffer over everything already stored.
 async function persist(): Promise<void> {
 	await hydrate();
 	await chrome.storage.local.set({ [EVENTS_STORAGE_KEY]: events });
 }
 
-// Fire-and-forget from the five record* functions, which stay synchronous. The catch keeps a storage
-// failure from becoming an unhandled rejection that bypasses every error boundary — analytics is a
-// side signal, so a failed write is logged, never surfaced to the user.
+// Fire-and-forget from the record* functions, which stay synchronous; a failed write is logged,
+// never surfaced to the user.
 function persistInBackground(): void {
 	persist().catch((error: unknown) => {
 		log("warn", "analytics buffer failed to persist", {
@@ -87,15 +79,13 @@ function persistInBackground(): void {
 	});
 }
 
-// The stable per-query key every event is filed under — what lets a search and its later click be
-// correlated without keeping what the user typed. Wraps shared/hash.computeHash; a second
-// implementation here would drift into different keys for one query.
+// The stable per-query key every event is filed under, correlating a search with its later click
+// without keeping what the user typed.
 export function anonymizeQuery(query: string): string {
 	return computeHash(query);
 }
 
-// Records that a search ran and how many results came back. One per Enter press, hit or miss, which
-// makes it the denominator of every rate on the dashboard.
+// Records that a search ran and how many results came back, one per Enter press.
 export function recordSearch(queryHash: string, resultCount: number): void {
 	events.push({
 		type: "search",
@@ -107,8 +97,7 @@ export function recordSearch(queryHash: string, resultCount: number): void {
 	persistInBackground();
 }
 
-// Records which result the user opened, by rank. Clicks are v1's only relevance signal, so this is
-// what makes computeMRR more than a formula over zeros.
+// Records which result the user opened, by rank.
 // ASSUMPTION: position is a 0-based rank, 0 the top result, matching the card's index in the
 // rendered list. Not SearchResult.position, which is where a message sits in the chat.
 export function recordClick(queryHash: string, position: number): void {
@@ -117,8 +106,7 @@ export function recordClick(queryHash: string, position: number): void {
 	persistInBackground();
 }
 
-// Records how long a clicked result held the user before they moved on. A click that bounces in
-// under a second and one that ends the search look identical without this.
+// Records how long a clicked result held the user before they moved on.
 export function recordDwellTime(
 	queryHash: string,
 	position: number,
@@ -135,9 +123,8 @@ export function recordDwellTime(
 	persistInBackground();
 }
 
-// Records that the user immediately rephrased and searched again — the clearest dissatisfaction
-// signal available locally. Only the derived score is kept, not the two queries behind it, which is
-// the whole reason it arrives pre-scored rather than as text.
+// Records that the user immediately rephrased and searched again; only the derived score is kept,
+// never the two queries behind it.
 export function recordRefinement(
 	queryHash: string,
 	refinementScore: number,
@@ -153,8 +140,6 @@ export function recordRefinement(
 }
 
 // Records the shape of the rerank scores for one search: top score and its gap to the median.
-// Content-free and available on every search, so it flags a bad result set even when the user clicks
-// nothing at all — a flat, low distribution means the chat had no good answer.
 export function recordResultQuality(
 	queryHash: string,
 	topScore: number,
@@ -171,28 +156,22 @@ export function recordResultQuality(
 	persistInBackground();
 }
 
-// Drops the oldest events once the buffer passes ANALYTICS_MAX_EVENTS, bounding what a long-lived
-// worker accumulates. Called from each record* rather than a timer, since an MV3 worker is killed
-// after ~30s idle and takes any interval with it.
+// Drops the oldest events once the buffer passes ANALYTICS_MAX_EVENTS.
 export function pruneOldEvents(): void {
 	if (events.length > ANALYTICS_MAX_EVENTS) {
 		events.splice(0, events.length - ANALYTICS_MAX_EVENTS);
 	}
 }
 
-// Every event still buffered, oldest first — the dashboard renders dwell, refinement, and score
-// distributions straight from this. Hydrates first, since the options page's request is often what
-// woke the worker. A copy, so a caller cannot reorder or empty the buffer the metrics come from.
+// Every buffered event, oldest first, as a copy the caller cannot use to disturb the buffer.
 export async function getRecentEvents(): Promise<AnalyticsEvent[]> {
 	await hydrate();
 	return [...events];
 }
 
 // Mean Reciprocal Rank over the buffered searches: each scores 1/(rank+1) of the best result its
-// user clicked, 0 when nobody clicked, averaged over every search. The one number for "are the good
-// results at the top" — 1.0 means the first result was always the one opened, 0.5 the second. 0 for
-// an empty buffer, which is also what "searched but never clicked" scores, so the dashboard needs
-// the search count beside it to tell those two apart.
+// user clicked, 0 when nobody clicked, averaged over every search. Returns 0 for an empty buffer
+// and for "searched, never clicked" alike, so the dashboard needs the search count beside it.
 export async function computeMRR(): Promise<number> {
 	await hydrate();
 
@@ -224,9 +203,7 @@ export async function computeMRR(): Promise<number> {
 	return searchCount === 0 ? 0 : reciprocalRankTotal / searchCount;
 }
 
-// The dashboard's summary line: how many searches ran, how often one led to a click, and the MRR
-// across the same buffer. Anything finer-grained the dashboard reads from getRecentEvents, so this
-// stays the three numbers that answer "is it working".
+// The dashboard's summary line: search count, click-through rate, and MRR over the same buffer.
 export async function aggregateMetrics(): Promise<{
 	searchCount: number;
 	clickThroughRate: number;
