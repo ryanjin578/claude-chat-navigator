@@ -12,9 +12,17 @@ export const EMBEDDING_DIM = 1024;
 // other half of this limit and binds separately once the batcher exists.
 export const MAX_BATCH_SIZE = 1000;
 
+// Per-request token ceiling for an indexing batch, set by the free tier's 10K TPM rather than the
+// 1M hard cap: a request bigger than the per-minute budget is rate-limited on every retry.
+export const MAX_BATCH_TOKENS = 10_000;
+
 export const SEARCH_TOP_K = 20;
 export const RERANK_TOP_K = 10;
 export const SIMILARITY_THRESHOLD = 0.55;
+
+// Longest preview a result carries to the content script. A payload bound, not a layout one — the
+// result card does its own visual truncation.
+export const PREVIEW_MAX_CHARS = 240;
 
 export const MAX_TOKENS_PER_CHUNK = 400;
 export const CHUNK_OVERLAP_RATIO = 0.15;
