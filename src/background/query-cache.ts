@@ -21,41 +21,50 @@ export function isExpired(timestamp: number): boolean {
 // Drops least-recently-used entries until the cache is within QUERY_CACHE_MAX_SIZE. Insertion
 // order is the recency order, since get re-inserts the entry it returns.
 export function enforceMaxSize(): void {
-	throw new Error("not implemented");
+	if (cache.size > QUERY_CACHE_MAX_SIZE) {
+		for (const key of cache.keys()) {
+			cache.delete(key);
+
+			if (cache.size <= QUERY_CACHE_MAX_SIZE) {
+				break;
+			}
+		}
+	}
 }
 
 // Drops every entry past its TTL. Called from get and set rather than a timer, which is the whole
 // reason the cache needs no lifecycle of its own.
 export function evictExpired(): void {
-	throw new Error("not implemented");
+	for (const [key, value] of cache) {
+		if (isExpired(value.storedAt)) cache.delete(key);
+	}
 }
 
 // Caches this query's embedding, stamped with the time it was stored, replacing any existing entry
 // for the same query. Evicts on the way in — expired first, then oldest — so the map cannot outgrow
 // QUERY_CACHE_MAX_SIZE no matter how long the worker survives.
 export function set(query: string, embedding: Float32Array): void {
-	throw new Error("not implemented");
+	evictExpired();
+	cache.set(query, { embedding, storedAt: Date.now() });
+	enforceMaxSize();
 }
 
 // The cached vector for this exact query, or null when there is no live entry — a miss and an
 // expired hit are the same answer, and the caller just embeds again. Counts as a use, so the entry
 // it returns becomes the most recently used one and outlives older neighbours under eviction.
 export function get(query: string): Float32Array | null {
-	/* evictExpired();
+	evictExpired();
 
-	const retrievedQuery = cache.get(query);
+	const cachedEmbedding = cache.get(query);
 
-	const embedding = retrievedQuery?.embedding;
-
-	if (embedding !== undefined) {
+	if (cachedEmbedding !== undefined) {
 		cache.delete(query);
-		cache.set(query, { embedding, storedAt: Date.now() });
-		return embedding;
+		cache.set(query, {
+			embedding: cachedEmbedding.embedding,
+			storedAt: Date.now(),
+		});
+		return cachedEmbedding.embedding;
 	}
 
 	return null;
-
-	*/
-
-	throw new Error("not implemented");
 }
