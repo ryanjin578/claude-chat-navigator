@@ -21,8 +21,10 @@ import { embedDocuments } from "./voyage-client";
 // already landed costs nothing to skip.
 const queued = new Map<string, Message[]>();
 
-const draining = false;
-const paused = false;
+// biome-ignore lint/style/useConst: assigned once processQueue has a body
+let draining = false;
+// biome-ignore lint/style/useConst: assigned once pauseQueue has a body
+let paused = false;
 
 export function isQueueRunning(): boolean {
 	throw new Error("not implemented");
