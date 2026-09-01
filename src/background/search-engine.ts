@@ -28,17 +28,27 @@ export function computeSimilarities(
 	queryVector: Float32Array,
 	candidates: EmbeddingRecord[],
 ): ScoredChunk[] {
-	throw new Error("not implemented");
+	const scored: ScoredChunk[] = [];
+
+	for (const candidate of candidates) {
+		scored.push({
+			record: candidate,
+			score: cosineSimilarity(candidate.vector, queryVector),
+		});
+	}
+
+	return scored;
 }
 
 // The first-stage cut: drops anything scoring below SIMILARITY_THRESHOLD, orders by score
 // descending, keeps at most SEARCH_TOP_K. What survives is exactly what the rerank call pays for,
 // so the cap is a cost ceiling as much as a quality one.
 export function applyThresholdAndTopK(scored: ScoredChunk[]): ScoredChunk[] {
-	throw new Error("not implemented");
+	return scored
+		.filter((result) => result.score >= SIMILARITY_THRESHOLD)
+		.sort((a, b) => b.score - a.score)
+		.slice(0, SEARCH_TOP_K);
 }
-
-// commit
 
 // Collapses chunks sharing a messageId to the best-scoring one, so an answer split into three
 // pieces is one result rather than three. Keeps the order results arrived in, which after the
