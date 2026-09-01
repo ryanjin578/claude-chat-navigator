@@ -4,7 +4,11 @@ import {
 	SEARCH_TOP_K,
 	SIMILARITY_THRESHOLD,
 } from "../shared/constants";
-import type { EmbeddingRecord, SearchResult } from "../shared/types";
+import type {
+	EmbeddingRecord,
+	RerankResult,
+	SearchResult,
+} from "../shared/types";
 import { getEmbeddingsForChat } from "./database";
 import * as queryCache from "./query-cache";
 import { cosineSimilarity } from "./similarity";
@@ -105,5 +109,48 @@ export async function executeSearch(
 	query: string,
 	chatId: string,
 ): Promise<SearchResult[]> {
-	throw new Error("not implemented");
+	const embeddings: EmbeddingRecord[] = await getEmbeddingsForChat(chatId); // chat embedding stored in db
+
+	if (embeddings.length === 0) return [];
+
+	const cachedQuery = queryCache.get(query); // prev searches in session
+	let queryVector: Float32Array;
+
+	if (cachedQuery !== null) {
+		queryVector = cachedQuery;
+	} else {
+		queryVector = await embedQuery(query);
+		queryCache.set(query, queryVector);
+	}
+
+	const scoredChunks: ScoredChunk[] = applyThresholdAndTopK(
+		computeSimilarities(queryVector, embeddings),
+	);
+
+	if (scoredChunks.length === 0) return [];
+
+	const rerankedResults: RerankResult[] = await rerank(
+		query,
+		scoredChunks.map(
+			(scoredChunk) =>
+				`${scoredChunk.record.contextPrefix}${scoredChunk.record.text}`,
+		),
+	);
+
+	const rerankedChunks: ScoredChunk[] = [];
+
+	for (const rerankedResult of rerankedResults) {
+		const scoredChunk = scoredChunks[rerankedResult.index];
+
+		if (scoredChunk === undefined) continue;
+
+		rerankedChunks.push({
+			record: scoredChunk.record,
+			score: rerankedResult.score,
+		});
+	}
+
+	return enrichResults(
+		deduplicateChunks(rerankedChunks).slice(0, RERANK_TOP_K),
+	);
 }

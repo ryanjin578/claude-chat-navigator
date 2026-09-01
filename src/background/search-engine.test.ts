@@ -377,6 +377,21 @@ test("repeating a query embeds it once but searches twice", async () => {
 	expect(voyage.rerank).toHaveBeenCalledTimes(2);
 });
 
+// Counting the calls above proves only that the second search skipped embedQuery, not that it
+// scored against the vector the first one cached.
+test("a cached query scores the same as the query that filled the cache", async () => {
+	await database.storeEmbeddings([
+		record({ id: "msg-1:0", messageId: "msg-1", vector: vectorScoring(0.9) }),
+		record({ id: "msg-2:0", messageId: "msg-2", vector: vectorScoring(0.7) }),
+	]);
+
+	const first = await searchEngine.executeSearch("how do I cancel", "chat-1");
+	const second = await searchEngine.executeSearch("how do I cancel", "chat-1");
+
+	expect(second).toEqual(first);
+	expect(second).not.toEqual([]);
+});
+
 test("a message chunked into three yields exactly one result", async () => {
 	await database.storeEmbeddings([
 		record({ id: "msg-1:0", chunkIndex: 0, vector: vectorScoring(0.9) }),
@@ -388,6 +403,9 @@ test("a message chunked into three yields exactly one result", async () => {
 
 	expect(results).toHaveLength(1);
 	expect(results[0]?.messageId).toBe("msg-1");
+	// Collapsing before the rerank would send one candidate here and still yield one result, so the
+	// single result above does not pin the order of the two stages on its own.
+	expect(voyage.rerank.mock.calls[0]?.[1]).toHaveLength(3);
 });
 
 test("nothing clearing the threshold means no rerank call and no results", async () => {
@@ -447,6 +465,22 @@ test("rerank scores contextPrefix and text together, not the preview", async () 
 	]);
 });
 
+// Voyage is free to rank fewer candidates than it was sent. Only what came back is ordered, so
+// only what came back can be returned — the unranked candidate is dropped, not appended.
+test("a candidate the rerank left out does not reach the panel", async () => {
+	await database.storeEmbeddings([
+		record({ id: "msg-1:0", messageId: "msg-1", vector: vectorScoring(0.9) }),
+		record({ id: "msg-2:0", messageId: "msg-2", vector: vectorScoring(0.8) }),
+	]);
+	voyage.rerank.mockResolvedValue([
+		{ index: 1, score: 0.99 },
+	] satisfies RerankResult[]);
+
+	const results = await searchEngine.executeSearch("how do I cancel", "chat-1");
+
+	expect(results.map((result) => result.messageId)).toEqual(["msg-2"]);
+});
+
 test("only the open chat's embeddings are searched", async () => {
 	await database.storeEmbeddings([
 		record({ id: "msg-1:0", chatId: "chat-1", messageId: "msg-1" }),
@@ -475,4 +509,54 @@ test("at most SEARCH_TOP_K candidates are reranked and RERANK_TOP_K returned", a
 
 	expect(voyage.rerank.mock.calls[0]?.[1]).toHaveLength(SEARCH_TOP_K);
 	expect(results).toHaveLength(RERANK_TOP_K);
+});
+
+// The chunk collapse runs on the whole reranked list, not on the ten that would survive the cut.
+// Cutting first spends slots on chunks that are about to merge and hands the panel eight results.
+test("a chunked message in the top ten does not cost the panel results", async () => {
+	await database.storeEmbeddings([
+		record({
+			id: "msg-dup:0",
+			messageId: "msg-dup",
+			chunkIndex: 0,
+			vector: vectorScoring(0.99),
+		}),
+		record({
+			id: "msg-dup:1",
+			messageId: "msg-dup",
+			chunkIndex: 1,
+			vector: vectorScoring(0.98),
+		}),
+		record({
+			id: "msg-dup:2",
+			messageId: "msg-dup",
+			chunkIndex: 2,
+			vector: vectorScoring(0.97),
+		}),
+		...Array.from({ length: SEARCH_TOP_K }, (_, i) =>
+			record({
+				id: `msg-${i}:0`,
+				messageId: `msg-${i}`,
+				vector: vectorScoring(0.9 - i / 1000),
+			}),
+		),
+	]);
+
+	const results = await searchEngine.executeSearch("how do I cancel", "chat-1");
+
+	expect(results).toHaveLength(RERANK_TOP_K);
+	expect(new Set(results.map((result) => result.messageId)).size).toBe(
+		RERANK_TOP_K,
+	);
+});
+
+// No try/catch here on purpose — the message router is the one boundary that turns a failure into a
+// user-facing error. A catch added inside this file would disguise a Voyage outage as "no results".
+test("a failed query embedding reaches the caller as a rejection", async () => {
+	await database.storeEmbeddings([record()]);
+	voyage.embedQuery.mockRejectedValue(new Error("voyage unreachable"));
+
+	await expect(
+		searchEngine.executeSearch("how do I cancel", "chat-1"),
+	).rejects.toThrow("voyage unreachable");
 });
