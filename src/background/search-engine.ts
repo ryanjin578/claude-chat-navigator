@@ -54,14 +54,25 @@ export function applyThresholdAndTopK(scored: ScoredChunk[]): ScoredChunk[] {
 // pieces is one result rather than three. Keeps the order results arrived in, which after the
 // rerank is rank order.
 export function deduplicateChunks(results: ScoredChunk[]): ScoredChunk[] {
-	throw new Error("not implemented");
+	const messageChunks = new Map<string, ScoredChunk>();
+
+	for (const result of results) {
+		const messageId = result.record.messageId;
+		const scoredMessage = messageChunks.get(messageId);
+
+		if (scoredMessage === undefined || result.score > scoredMessage.score) {
+			messageChunks.set(messageId, result);
+		}
+	}
+
+	return Array.from(messageChunks.values());
 }
 
 // The message's own words cut to PREVIEW_MAX_CHARS, never the borrowed context sitting in
 // contextPrefix. Bounded here rather than at render time because this string crosses to the content
 // script on every result.
 export function buildPreview(record: EmbeddingRecord): string {
-	throw new Error("not implemented");
+	return record.text.slice(0, PREVIEW_MAX_CHARS);
 }
 
 // Turns scored chunks into the SearchResults the panel renders: the chunk's own words as preview,
@@ -69,10 +80,22 @@ export function buildPreview(record: EmbeddingRecord): string {
 // and position copied off the record. The context is cut from its end because that is the part
 // running into the message. The only place a SearchResult is built.
 export function enrichResults(results: ScoredChunk[]): SearchResult[] {
-	throw new Error("not implemented");
-}
+	const searchResults: SearchResult[] = [];
 
-// commit
+	for (const result of results) {
+		searchResults.push({
+			messageId: result.record.messageId,
+			preview: buildPreview(result.record),
+			contextPreview: result.record.contextPrefix.slice(-PREVIEW_MAX_CHARS),
+			score: result.score,
+			role: result.record.role,
+			timestamp: result.record.timestamp,
+			position: result.record.position,
+		});
+	}
+
+	return searchResults;
+}
 
 // One search, query to ranked results: the chat's embeddings, the query embedded through the cache,
 // cosine ranking cut to SEARCH_TOP_K, rerank, chunk collapse, top RERANK_TOP_K enriched. Returns []

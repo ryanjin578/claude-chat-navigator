@@ -233,6 +233,30 @@ test("buildPreview leaves text already inside the limit alone", () => {
 	);
 });
 
+// The cut lands wherever the character budget runs out, mid-word included, and adds no ellipsis.
+// Both are choices the length test above cannot see — its input is one repeated character.
+test("buildPreview cuts mid-word and marks nothing", () => {
+	const text = `${"cancel ".repeat(40)}tail`;
+
+	const preview = searchEngine.buildPreview(record({ text }));
+
+	expect(preview).toBe(text.slice(0, PREVIEW_MAX_CHARS));
+	expect(preview.endsWith("ca")).toBe(true);
+});
+
+// Pins current behaviour, not desired behaviour: slicing counts UTF-16 code units, so an emoji
+// straddling the limit is halved and the panel renders a replacement glyph. Flip this test if the
+// cut moves to grapheme boundaries.
+test("buildPreview splits a character straddling the limit", () => {
+	const text = `${"a".repeat(PREVIEW_MAX_CHARS - 1)}😀 tail`;
+
+	const preview = searchEngine.buildPreview(record({ text }));
+
+	expect(preview).toHaveLength(PREVIEW_MAX_CHARS);
+	expect(preview.endsWith("😀")).toBe(false);
+	expect(preview.charCodeAt(PREVIEW_MAX_CHARS - 1)).toBe("😀".charCodeAt(0));
+});
+
 test("enrichResults carries every field the panel renders", () => {
 	const results = searchEngine.enrichResults([
 		{
@@ -286,6 +310,40 @@ test("a long context is cut from its end", () => {
 	expect(results[0]?.contextPreview).toHaveLength(PREVIEW_MAX_CHARS);
 	expect(results[0]?.contextPreview).toContain("closing-marker");
 	expect(results[0]?.contextPreview).not.toContain("opening-marker");
+});
+
+// Reading record.text straight into preview instead of calling buildPreview passes every other
+// enrichResults test, because they all use text well inside the limit.
+test("a preview reaching the panel is bounded", () => {
+	const results = searchEngine.enrichResults([
+		{
+			record: record({ text: "x".repeat(PREVIEW_MAX_CHARS + 100) }),
+			score: 0.83,
+		},
+	]);
+
+	expect(results[0]?.preview).toHaveLength(PREVIEW_MAX_CHARS);
+});
+
+// After the rerank the arrival order is rank order, and this is the last stage that could disturb
+// it. Every other test here passes a single chunk, so a reversal would go unseen.
+test("enrichResults keeps the order the chunks arrived in", () => {
+	const results = searchEngine.enrichResults([
+		scored("msg-3", 0.9),
+		scored("msg-1", 0.8),
+		scored("msg-2", 0.7),
+	]);
+
+	expect(results.map((result) => result.messageId)).toEqual([
+		"msg-3",
+		"msg-1",
+		"msg-2",
+	]);
+});
+
+// executeSearch returns this straight to the panel when nothing clears the threshold.
+test("enrichResults returns nothing for no chunks", () => {
+	expect(searchEngine.enrichResults([])).toEqual([]);
 });
 
 // commit
