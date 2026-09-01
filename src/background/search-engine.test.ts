@@ -100,6 +100,24 @@ test("computeSimilarities keeps each record beside its score", () => {
 	expect(results[0]?.record).toBe(candidates[0]);
 });
 
+// Filtering and ordering belong to applyThresholdAndTopK. A filter or a sort added here would pass
+// every other test in this file and silently shrink what the rerank stage is offered.
+test("computeSimilarities returns every candidate in the order given, unfiltered", () => {
+	const candidates = [
+		record({ id: "msg-1:0", vector: vectorScoring(0.1) }),
+		record({ id: "msg-2:0", vector: vectorScoring(0.95) }),
+		record({ id: "msg-3:0", vector: vectorScoring(0.4) }),
+	];
+
+	const results = searchEngine.computeSimilarities(queryVector(), candidates);
+
+	expect(results.map((chunk) => chunk.record.id)).toEqual([
+		"msg-1:0",
+		"msg-2:0",
+		"msg-3:0",
+	]);
+});
+
 test("applyThresholdAndTopK drops candidates below the threshold", () => {
 	const kept = searchEngine.applyThresholdAndTopK([
 		scored("msg-1", 0.9),
@@ -183,6 +201,22 @@ test("deduplicateChunks leaves distinct messages in the order they arrived", () 
 		"msg-1",
 		"msg-2",
 	]);
+});
+
+// After the rerank the arrival order is rank order, so an equal-scoring later chunk must not
+// displace the one that ranked higher. Loosening the comparison to >= reverses this and breaks
+// nothing else.
+test("deduplicateChunks keeps the earlier chunk when two score equally", () => {
+	const first = { record: record({ id: "msg-1:0" }), score: 0.8 };
+	const second = { record: record({ id: "msg-1:1" }), score: 0.8 };
+
+	const chunks = searchEngine.deduplicateChunks([first, second]);
+
+	expect(chunks[0]?.record.id).toBe("msg-1:0");
+});
+
+test("deduplicateChunks returns nothing for no candidates", () => {
+	expect(searchEngine.deduplicateChunks([])).toEqual([]);
 });
 
 test("buildPreview cuts text to PREVIEW_MAX_CHARS", () => {
