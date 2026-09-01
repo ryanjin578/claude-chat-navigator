@@ -14,20 +14,15 @@ import * as queryCache from "./query-cache";
 import { cosineSimilarity } from "./similarity";
 import { embedQuery, rerank } from "./voyage-client";
 
-// The whole search flow: the chat's stored embeddings in, the results the panel renders out. Each
-// function below is one stage of that pipeline, and executeSearch is the only caller of any of them.
+// The whole search flow: the chat's stored embeddings in, the results the panel renders out.
 
-// Errors propagate. A failed embed or rerank throws past this file to the message router, which is
-// the boundary that turns it into a user-facing error state; no result is not an error.
+// Errors propagate to the message router, which renders them; no result is not an error.
 
-// Rerank scores contextPrefix + text — the same string that was embedded, never the cut preview.
-
-// A candidate mid-pipeline: the record still attached to its current score. SearchResult cannot
-// serve here — it carries a truncated preview, and the rerank stage needs the chunk's full text.
+// A candidate mid-pipeline — the record still on its current score, since rerank needs the full
+// text a SearchResult has already cut.
 export type ScoredChunk = { record: EmbeddingRecord; score: number };
 
-// Scores every candidate against the query vector. Unfiltered and unsorted — the raw ranking input
-// that applyThresholdAndTopK then cuts down.
+// Scores every candidate against the query vector, unfiltered and unsorted.
 export function computeSimilarities(
 	queryVector: Float32Array,
 	candidates: EmbeddingRecord[],
@@ -44,9 +39,7 @@ export function computeSimilarities(
 	return scored;
 }
 
-// The first-stage cut: drops anything scoring below SIMILARITY_THRESHOLD, orders by score
-// descending, keeps at most SEARCH_TOP_K. What survives is exactly what the rerank call pays for,
-// so the cap is a cost ceiling as much as a quality one.
+// The first-stage cut, and the cost ceiling on rerank: what survives is what that call pays for.
 export function applyThresholdAndTopK(scored: ScoredChunk[]): ScoredChunk[] {
 	return scored
 		.filter((result) => result.score >= SIMILARITY_THRESHOLD)
@@ -54,9 +47,7 @@ export function applyThresholdAndTopK(scored: ScoredChunk[]): ScoredChunk[] {
 		.slice(0, SEARCH_TOP_K);
 }
 
-// Collapses chunks sharing a messageId to the best-scoring one, so an answer split into three
-// pieces is one result rather than three. Keeps the order results arrived in, which after the
-// rerank is rank order.
+// Collapses chunks sharing a messageId to the best-scoring one, keeping the order they arrived in.
 export function deduplicateChunks(results: ScoredChunk[]): ScoredChunk[] {
 	const messageChunks = new Map<string, ScoredChunk>();
 
@@ -72,17 +63,12 @@ export function deduplicateChunks(results: ScoredChunk[]): ScoredChunk[] {
 	return Array.from(messageChunks.values());
 }
 
-// The message's own words cut to PREVIEW_MAX_CHARS, never the borrowed context sitting in
-// contextPrefix. Bounded here rather than at render time because this string crosses to the content
-// script on every result.
 export function buildPreview(record: EmbeddingRecord): string {
 	return record.text.slice(0, PREVIEW_MAX_CHARS);
 }
 
-// Turns scored chunks into the SearchResults the panel renders: the chunk's own words as preview,
-// the tail of its contextPrefix as the muted lead-in the card shows above them, and role, timestamp
-// and position copied off the record. The context is cut from its end because that is the part
-// running into the message. The only place a SearchResult is built.
+// The only place a SearchResult is built — contextPrefix cut from its end, the part running into
+// the message.
 export function enrichResults(results: ScoredChunk[]): SearchResult[] {
 	const searchResults: SearchResult[] = [];
 
@@ -101,10 +87,8 @@ export function enrichResults(results: ScoredChunk[]): SearchResult[] {
 	return searchResults;
 }
 
-// One search, query to ranked results: the chat's embeddings, the query embedded through the cache,
-// cosine ranking cut to SEARCH_TOP_K, rerank, chunk collapse, top RERANK_TOP_K enriched. Returns []
-// both for a chat with nothing indexed and for a query nothing clears the threshold on — each
-// checked before the paid call it would otherwise make on an empty set.
+// One search, query to ranked results — both empty returns sit above the paid call they would
+// otherwise waste.
 export async function executeSearch(
 	query: string,
 	chatId: string,
