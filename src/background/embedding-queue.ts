@@ -87,10 +87,50 @@ export async function isMessageAlreadyIndexed(
 // message's chunks wholesale, so a message split across two batches loses the half that landed
 // first.
 export function batchMessages(chunks: MessageChunk[]): MessageChunk[][] {
-	throw new Error("not implemented");
-}
+	const groups: MessageChunk[][] = [];
+	let group: MessageChunk[] = [];
+	let messageId: null | string = null;
 
-// commit
+	for (const chunk of chunks) {
+		if (chunk.messageId !== messageId) {
+			if (group.length > 0) groups.push(group);
+			group = [];
+			messageId = chunk.messageId;
+		}
+
+		group.push(chunk);
+	}
+
+	if (group.length > 0) groups.push(group);
+
+	const batches: MessageChunk[][] = [];
+	let currentBatch: MessageChunk[] = [];
+	let currentBatchTokens = 0;
+
+	for (const messageChunks of groups) {
+		let groupTokens = 0;
+
+		for (const chunk of messageChunks) {
+			groupTokens += estimateTokenCount(`${chunk.contextPrefix}${chunk.text}`);
+		}
+
+		if (
+			currentBatch.length + messageChunks.length <= MAX_BATCH_SIZE &&
+			currentBatchTokens + groupTokens <= MAX_BATCH_TOKENS
+		) {
+			currentBatch.push(...messageChunks);
+			currentBatchTokens += groupTokens;
+		} else {
+			if (currentBatch.length > 0) batches.push(currentBatch);
+			currentBatch = messageChunks;
+			currentBatchTokens = groupTokens;
+		}
+	}
+
+	if (currentBatch.length > 0) batches.push(currentBatch);
+
+	return batches;
+}
 
 // Records that a batch reached the store, chunk count only — chunk text never reaches a log.
 export function handleBatchSuccess(batch: MessageChunk[]): void {

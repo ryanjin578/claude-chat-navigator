@@ -214,6 +214,48 @@ test("batchMessages never splits one message's chunks across batches", () => {
 	).toHaveLength(3);
 });
 
+// The last group never meets a boundary inside the loop, so the cap that rejects it can only be
+// applied after it — an unchecked tail quietly ships one batch over budget.
+test("batchMessages applies the token cap to the final group", () => {
+	const perBatch = Math.floor(MAX_BATCH_TOKENS / MAX_TOKENS_PER_CHUNK);
+
+	const batches = embeddingQueue.batchMessages(
+		Array.from({ length: perBatch + 1 }, (_, i) =>
+			chunk(`msg-${i}`, 0, FULL_CHUNK_TEXT),
+		),
+	);
+
+	expect(batches).toHaveLength(2);
+	expect(batches[0]).toHaveLength(perBatch);
+	expect(batches[1]).toHaveLength(1);
+});
+
+// contextPrefix is sent to Voyage in front of every chunk that carries one, so a budget counting
+// text alone understates an anchored batch by the length of its anchors.
+test("batchMessages counts contextPrefix against the token budget", () => {
+	const anchored = Array.from({ length: 25 }, (_, i) => ({
+		...chunk(`msg-${i}`, 0, "tiny"),
+		contextPrefix: FULL_CHUNK_TEXT,
+	}));
+
+	expect(embeddingQueue.batchMessages(anchored).length).toBeGreaterThan(1);
+});
+
+// One message over the budget on its own still ships whole. The batch it opens must not be preceded
+// by the empty one that closing an unstarted batch would leave.
+test("batchMessages opens no empty batch for an oversized first message", () => {
+	const perBatch = Math.floor(MAX_BATCH_TOKENS / MAX_TOKENS_PER_CHUNK);
+
+	const batches = embeddingQueue.batchMessages(
+		Array.from({ length: perBatch + 1 }, (_, i) =>
+			chunk("msg-huge", i, FULL_CHUNK_TEXT),
+		),
+	);
+
+	expect(batches).toHaveLength(1);
+	expect(batches[0]).toHaveLength(perBatch + 1);
+});
+
 test("batchMessages returns nothing for nothing", () => {
 	expect(embeddingQueue.batchMessages([])).toEqual([]);
 });
