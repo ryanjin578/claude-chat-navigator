@@ -1,6 +1,5 @@
-// Base for the four failures that cross the Voyage boundary. Carries the HTTP status the call came
-// back with, undefined when there was no response to take one from — a fetch that never landed, or
-// a body that arrived and failed its shape check. Only logging reads it; retry branches on class.
+// Base for the four failures that cross the Voyage boundary; status is undefined when no response
+// arrived to take one from.
 export class VoyageError extends Error {
 	readonly status: number | undefined;
 
@@ -14,8 +13,7 @@ export class ApiKeyError extends VoyageError {
 	name = "ApiKeyError";
 }
 
-// retryAfterMs carries the 429 Retry-After through to SearchResponse's rateLimit variant. The
-// status is fixed at construction because 429 is the only one this class ever represents.
+// retryAfterMs carries the 429 Retry-After through to SearchResponse's rateLimit variant.
 export class RateLimitError extends VoyageError {
 	readonly retryAfterMs: number;
 	name = "RateLimitError";

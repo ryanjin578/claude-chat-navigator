@@ -38,8 +38,7 @@ export function stripFillerPhrases(text: string): string {
 	return strippedText;
 }
 
-// Consistent whitespace, unchanged structure. Mid-text newlines survive — chunker splits on the
-// blank line between paragraphs.
+// Collapses runs of whitespace, keeping the blank lines chunker splits on.
 export function normalizeWhitespace(text: string): string {
 	return text
 		.replace(/[ \t\u00a0]+/g, " ") // covers spaces, tabs, and nbsps
@@ -49,9 +48,8 @@ export function normalizeWhitespace(text: string): string {
 		.trim();
 }
 
-// Entry point: one message's raw text in, the text that gets embedded out. Whitespace first, so the
-// filler patterns only ever meet ordinary spaces — a &nbsp; inside "Great question" defeats them
-// otherwise. "" when a message is nothing but filler.
+// One message's raw text in, the text that gets embedded out — whitespace first, so the filler
+// patterns only ever meet ordinary spaces.
 export function cleanText(text: string): string {
 	return stripFillerPhrases(normalizeWhitespace(text));
 }

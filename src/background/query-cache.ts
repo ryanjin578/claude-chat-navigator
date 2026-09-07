@@ -27,7 +27,6 @@ export function enforceMaxSize(): void {
 	}
 }
 
-// Drops every entry past its TTL.
 export function evictExpired(): void {
 	for (const [key, value] of cache) {
 		if (isExpired(value.storedAt)) cache.delete(key);
