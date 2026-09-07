@@ -77,10 +77,8 @@ export async function isMessageAlreadyIndexed(
 	messageId: string,
 	contentHash: string,
 ): Promise<boolean> {
-	throw new Error("not implemented");
+	return isMessageIndexed(messageId, contentHash);
 }
-
-// commit
 
 // Groups chunks into requests capped by MAX_BATCH_SIZE and a cumulative MAX_BATCH_TOKENS budget
 // counted over contextPrefix + text, the string actually sent,
