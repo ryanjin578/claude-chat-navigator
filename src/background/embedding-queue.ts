@@ -19,42 +19,57 @@ import { embedDocuments } from "./voyage-client";
 // Pending messages per chat, in the order they appear in the conversation. Memory-only: a drain the
 // worker dies partway through is simply re-enqueued the next time the chat is opened, and what
 // already landed costs nothing to skip.
-const queued = new Map<string, Message[]>();
+const queued = new Map<string, Message[]>(); // keyed by chatId
 
 // biome-ignore lint/style/useConst: assigned once processQueue has a body
 let draining = false;
-// biome-ignore lint/style/useConst: assigned once pauseQueue has a body
 let paused = false;
 
 export function isQueueRunning(): boolean {
-	throw new Error("not implemented");
+	return draining;
 }
 
-// Stops the next drain from starting. Batches already in flight finish — the work is paid for
-// either way, and discarding it would leave the store short of what Voyage already billed.
 export function pauseQueue(): void {
-	throw new Error("not implemented");
+	paused = true;
 }
 
-// Clears the pause. Does not restart the drain: the caller decides when to spend, and processQueue
-// is its own entry point.
 export function resumeQueue(): void {
-	throw new Error("not implemented");
+	paused = false;
 }
 
 // Messages waiting across every chat, for the panel's indexing progress.
 export function getQueueDepth(): number {
-	throw new Error("not implemented");
+	let numMessages = 0;
+
+	for (const messages of queued.values()) {
+		numMessages += messages.length;
+	}
+
+	return numMessages;
 }
 
 // Appends messages to their chat's pending list, skipping any already queued at the same content
 // hash — the content script re-sends the whole chat on every visit, and a message queued twice is
 // embedded twice, the database check having nothing stored yet to catch it on.
 export function enqueueMessages(messages: Message[], chatId: string): void {
-	throw new Error("not implemented");
-}
+	let enqueued = queued.get(chatId);
 
-// commit
+	if (enqueued === undefined) {
+		enqueued = [];
+		queued.set(chatId, enqueued);
+	}
+
+	for (const message of messages) {
+		if (
+			!enqueued.some(
+				(msg) =>
+					msg.id === message.id && msg.contentHash === message.contentHash,
+			)
+		) {
+			enqueued.push(message);
+		}
+	}
+}
 
 // True when this exact message content is already embedded — the gate every message passes before
 // costing an API call. A hash mismatch means the message was edited and must be re-embedded.

@@ -106,6 +106,12 @@ beforeEach(async () => {
 	);
 });
 
+// Summing the map's values with no starting total throws on a fresh queue instead of answering 0,
+// and the counting test never reaches that path.
+test("a fresh queue is zero deep", () => {
+	expect(embeddingQueue.getQueueDepth()).toBe(0);
+});
+
 test("getQueueDepth counts the messages waiting across every chat", () => {
 	embeddingQueue.enqueueMessages(messages(2), "chat-1");
 	embeddingQueue.enqueueMessages(
