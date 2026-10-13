@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
 	EMBEDDING_DIM,
 	MAX_BATCH_SIZE,
@@ -104,6 +104,10 @@ beforeEach(async () => {
 	voyage.embedDocuments.mockImplementation(async (texts: string[]) =>
 		texts.map((_text, index) => vectorFor(index)),
 	);
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
 });
 
 // Summing the map's values with no starting total throws on a fresh queue instead of answering 0,
@@ -262,6 +266,52 @@ test("batchMessages returns nothing for nothing", () => {
 
 // commit
 
+test("handleBatchSuccess logs the chunk count and nothing else", () => {
+	const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
+
+	embeddingQueue.handleBatchSuccess([
+		chunk("msg-1", 0, ONE_CHUNK_TEXT),
+		chunk("msg-1", 1, ONE_CHUNK_TEXT),
+	]);
+
+	expect(consoleLog).toHaveBeenCalledTimes(1);
+	expect(consoleLog.mock.calls[0]).toEqual([
+		"[INFO] embedding batch stored",
+		{ chunkCount: 2 },
+	]);
+});
+
+test("handleBatchFailure logs the error name and chunk count and nothing else", () => {
+	const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+	embeddingQueue.handleBatchFailure(
+		[chunk("msg-1", 0, ONE_CHUNK_TEXT), chunk("msg-1", 1, ONE_CHUNK_TEXT)],
+		new NetworkError("voyage never answered"),
+	);
+
+	expect(consoleError).toHaveBeenCalledTimes(1);
+	expect(consoleError.mock.calls[0]).toEqual([
+		"[ERROR] embedding batch failed",
+		{ chunkCount: 2, errorName: "NetworkError" },
+	]);
+});
+
+// SECURITY: logger.ts guards context against its allowlist but cannot protect the message argument,
+// so this pins the rule from the calling side: the failure's own message never reaches the console.
+test("handleBatchFailure keeps the failure's message out of the console", () => {
+	const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+	const plantedText = "how do I get the observer to stop firing mid-stream";
+
+	embeddingQueue.handleBatchFailure(
+		[chunk("msg-1", 0, plantedText)],
+		new NetworkError(`voyage rejected "${plantedText}"`, 400),
+	);
+
+	expect(JSON.stringify(consoleError.mock.calls)).not.toContain(plantedText);
+});
+
+// commit
+
 // The MV3 trap. A timer-based drain looks fine in a test and silently stops indexing in the field,
 // because the worker is killed about 30 seconds after it goes idle.
 test("processQueue registers no timer", async () => {
@@ -404,7 +454,13 @@ test("a failed batch aborts the drain and leaves no partial writes", async () =>
 			texts.map((_text, index) => vectorFor(index)),
 		)
 		.mockRejectedValueOnce(new NetworkError("voyage never answered"));
-	embeddingQueue.enqueueMessages(messages(perBatch * 3), "chat-1");
+	embeddingQueue.enqueueMessages(
+		messages(perBatch * 3).map((queued) => ({
+			...queued,
+			text: FULL_CHUNK_TEXT,
+		})),
+		"chat-1",
+	);
 
 	await embeddingQueue.processQueue();
 	const stored = await database.getEmbeddingsForChat("chat-1");
@@ -425,6 +481,22 @@ test("a failed drain leaves the chat unstamped", async () => {
 	await embeddingQueue.processQueue();
 
 	expect((await database.getOrCreateChat("chat-1")).lastIndexedAt).toBe(0);
+});
+
+// A drain that throws past its own cleanup leaves the running flag up, and every later drain then
+// returns at once — indexing stops for the life of the worker with nothing logged.
+test("a failed drain releases the queue for the next one", async () => {
+	voyage.embedDocuments.mockRejectedValueOnce(
+		new NetworkError("voyage never answered"),
+	);
+	embeddingQueue.enqueueMessages([message()], "chat-1");
+	await embeddingQueue.processQueue();
+
+	embeddingQueue.enqueueMessages([message()], "chat-1");
+	await embeddingQueue.processQueue();
+
+	expect(embeddingQueue.isQueueRunning()).toBe(false);
+	expect(voyage.embedDocuments).toHaveBeenCalledTimes(2);
 });
 
 test("a paused queue embeds nothing and keeps its messages", async () => {
@@ -464,9 +536,40 @@ test("a drain started while one is running does not embed the same chunks twice"
 	await embeddingQueue.processQueue();
 	expect(embeddingQueue.isQueueRunning()).toBe(true);
 
+	await vi.waitFor(() => expect(voyage.embedDocuments).toHaveBeenCalled());
 	releaseEmbed([vectorFor(0)]);
 	await firstDrain;
 
 	expect(voyage.embedDocuments).toHaveBeenCalledTimes(1);
 	expect(embeddingQueue.isQueueRunning()).toBe(false);
+});
+
+// A chat opened while another is embedding enqueues and gets turned away by the running drain.
+// Clearing the whole queue when that drain ends would drop it without a trace.
+test("a message enqueued during a drain is still embedded", async () => {
+	let releaseEmbed: (vectors: Float32Array[]) => void = () => {};
+	voyage.embedDocuments.mockImplementationOnce(
+		() =>
+			new Promise<Float32Array[]>((resolve) => {
+				releaseEmbed = resolve;
+			}),
+	);
+	embeddingQueue.enqueueMessages([message()], "chat-1");
+
+	const firstDrain = embeddingQueue.processQueue();
+	embeddingQueue.enqueueMessages(
+		[message({ id: "msg-9", chatId: "chat-2", contentHash: "hash-9" })],
+		"chat-2",
+	);
+	await embeddingQueue.processQueue();
+	await vi.waitFor(() => expect(voyage.embedDocuments).toHaveBeenCalled());
+	releaseEmbed([vectorFor(0)]);
+	await firstDrain;
+	await embeddingQueue.processQueue();
+
+	expect(
+		(await database.getEmbeddingsForChat("chat-2")).map(
+			(record) => record.messageId,
+		),
+	).toEqual(["msg-9"]);
 });

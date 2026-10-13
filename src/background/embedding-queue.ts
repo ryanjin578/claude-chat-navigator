@@ -1,4 +1,5 @@
 import { MAX_BATCH_SIZE, MAX_BATCH_TOKENS } from "../shared/constants";
+import { EmbeddingError } from "../shared/errors";
 import { log } from "../shared/logger";
 import type { Message, MessageChunk } from "../shared/types";
 import { chunkMessage, estimateTokenCount } from "./chunker";
@@ -21,7 +22,6 @@ import { embedDocuments } from "./voyage-client";
 // already landed costs nothing to skip.
 const queued = new Map<string, Message[]>(); // keyed by chatId
 
-// biome-ignore lint/style/useConst: assigned once processQueue has a body
 let draining = false;
 let paused = false;
 
@@ -134,7 +134,7 @@ export function batchMessages(chunks: MessageChunk[]): MessageChunk[][] {
 
 // Records that a batch reached the store, chunk count only — chunk text never reaches a log.
 export function handleBatchSuccess(batch: MessageChunk[]): void {
-	throw new Error("not implemented");
+	log("info", "embedding batch stored", { chunkCount: batch.length });
 }
 
 // SECURITY: a Voyage failure can carry the API key or message text in its message and body, so this
@@ -142,7 +142,10 @@ export function handleBatchSuccess(batch: MessageChunk[]): void {
 // Records a batch the drain gave up on. Retries are already spent by this point — voyage-client
 // backs off internally — so reaching here means the batch is not worth another call.
 export function handleBatchFailure(batch: MessageChunk[], error: Error): void {
-	throw new Error("not implemented");
+	log("error", "embedding batch failed", {
+		chunkCount: batch.length,
+		errorName: error.name,
+	});
 }
 
 // Drains every queued chat: skip what is already indexed, clean and chunk the rest, then embed each
@@ -156,5 +159,60 @@ export function handleBatchFailure(batch: MessageChunk[], error: Error): void {
 // without throwing, leaving whole batches stored and never half of one. What was not reached is
 // dropped from the queue and re-enqueued on the next visit.
 export async function processQueue(): Promise<void> {
-	throw new Error("not implemented");
+	if (paused || draining) return;
+	draining = true;
+
+	try {
+		for (const [chatId, messages] of queued) {
+			queued.delete(chatId);
+
+			const cleaned = messages.map((message) => ({
+				...message,
+				text: cleanText(message.text),
+			}));
+			const chunks: MessageChunk[] = [];
+			let predecessor: Message | null = null;
+
+			for (const message of cleaned) {
+				if (!(await isMessageAlreadyIndexed(message.id, message.contentHash))) {
+					chunks.push(...chunkMessage(message, predecessor));
+				}
+				predecessor = message;
+			}
+
+			for (const batch of batchMessages(chunks)) {
+				try {
+					const vectors = await embedDocuments(
+						batch.map((chunk) => `${chunk.contextPrefix}${chunk.text}`),
+					);
+					const records = batch.map((chunk, i) => {
+						const vector = vectors[i];
+						if (vector === undefined) {
+							throw new EmbeddingError(
+								"fewer vectors returned than chunks sent",
+							);
+						}
+						return {
+							...chunk,
+							id: `${chunk.messageId}:${chunk.chunkIndex}`,
+							vector,
+						};
+					});
+					await storeEmbeddings(records);
+					handleBatchSuccess(batch);
+				} catch (error) {
+					handleBatchFailure(
+						batch,
+						error instanceof Error ? error : new Error("non-error thrown"),
+					);
+					queued.clear();
+					return;
+				}
+			}
+
+			await markChatIndexed(chatId, Date.now());
+		}
+	} finally {
+		draining = false;
+	}
 }
